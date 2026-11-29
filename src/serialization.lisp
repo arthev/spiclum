@@ -122,9 +122,6 @@ applicable method for that value. See
 acceptable-persistent-slot-value-type-p."))
 
 ;;;; TODO:
-;;;; Pathnames???? No idea
-;;;;    -- should be simple. Just serialize as `(make-pathname :name ,name etc)
-
 ;;;; conditions - http://www.lispworks.com/documentation/lw50/CLHS/Body/e_cnd.htm
 ;;;;              makes it seem like traversing arbitrary slots etc. might be quite hard
 
@@ -154,6 +151,31 @@ acceptable-persistent-slot-value-type-p."))
   (if (simple-string-p string)
       string
       (call-next-method)))
+
+(defmethod serialize-object ((pathname pathname))
+  ;; Logical pathnames serialize via their standard host-qualified namestring.
+  ;; For physical pathnames, :host is omitted because implementations store
+  ;; non-serializable host structs (e.g. SBCL's WIN32-HOST / UNIX-HOST), so
+  ;; MAKE-PATHNAME defaults to the loading image's physical host. Non-unspecific
+  ;; :version (such as :newest on #P"..." literals) is preserved for EQUAL.
+  (if (typep pathname 'logical-pathname)
+      `(logical-pathname ,(namestring pathname))
+      (let ((device (pathname-device pathname))
+            (directory (pathname-directory pathname))
+            (name (pathname-name pathname))
+            (type (pathname-type pathname))
+            (version (pathname-version pathname)))
+        `(make-pathname
+          ,@(when (and device (not (eq device :unspecific)))
+              `(:device ,(serialize-object device)))
+          ,@(when (and directory (not (eq directory :unspecific)))
+              `(:directory ,(serialize-object directory)))
+          ,@(when (and name (not (eq name :unspecific)))
+              `(:name ,(serialize-object name)))
+          ,@(when (and type (not (eq type :unspecific)))
+              `(:type ,(serialize-object type)))
+          ,@(when (and version (not (eq version :unspecific)))
+              `(:version ,(serialize-object version)))))))
 
 (defmethod serialize-object ((state random-state))
   ;; http://www.lispworks.com/documentation/lw50/CLHS/Body/t_rnd_st.htm

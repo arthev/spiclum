@@ -36,6 +36,7 @@
         (funcall (typecase original
                    (prevalence-object #'eq)
                    (standard-class #'eq)
+                   (pathname #'equal)
                    (string #'string=)
                    (array #'equalp)
                    (hash-table #'equalp)
@@ -121,6 +122,17 @@
     (loop for (key value) on data by #'cddr
           do (setf (gethash key ht) value))
     (data-tests ht)))
+
+(5am:test :pathname-serialization
+  (dolist (path (list #P"foo/bar/baz.txt"
+                      #P"foo/bar/"
+                      (make-pathname :directory '(:relative "alpha" "beta")
+                                     :name "gamma"
+                                     :type "dat")
+                      (user-homedir-pathname)
+                      (logical-pathname "SYS:SRC;CODE;FOO.LISP")))
+    (data-tests path #'equal)
+    (5am:is-true (acceptable-persistent-slot-value-type-p path))))
 
 (5am:test :make-instance-serialization
   (let* ((*prevalence-system* (test-prevalence-system))

@@ -108,7 +108,6 @@ Not all types of slot-values (or indirect values e.g. elements of hash-tables, l
 * Conditions - same problem as structs
 * Functions (named) - no good portable way to access names of functions, AFAIK (compare `function-lambda-expression`)
 * Packages - not investigated yet; not implemented
-* Pathnames - should be decently straightforward; not implemented
 * Readtables - contain functions, so inherit their problems
 * Streams - not investigated yet; not implemented
 * Structs - have terrible (portable) introspection
