@@ -76,3 +76,23 @@
                    :where (i-bottom (lfix #'= 5)))))
       (5am:is-true (find sb1 query-results))
       (5am:is-true (find sb2 query-results)))))
+
+(5am:test :query-test-unbound-slots
+  (with-fixture-system (sb1 sb2)
+    (let* ((*persisting-p* nil)
+           (sparse (make-instance 'bottom :i-bottom 5)))
+      ;; Unbound non-indexed slot does not crash value or predicate filters,
+      ;; nor falsely match NIL.
+      (5am:is (null (set-exclusive-or
+                     (list sb1 sb2)
+                     (query :class bottom :where (nil-top 55)))))
+      (5am:is (null (query :class bottom :where (nil-top nil))))
+      (5am:is (null (set-exclusive-or
+                     (list sb1 sb2)
+                     (query :class bottom :where (nil-top (lfix #'= 55))))))
+      ;; Negating a filter matches instances whose slot is unbound.
+      (5am:is-true (find sparse (query :class bottom :where (:not (nil-top 55)))))
+      ;; Unbound unique slot inside compound filter also skips cleanly.
+      (5am:is (equal (list sb1)
+                     (query :class bottom :where (:and (i-bottom 5)
+                                                       (pu-left "hmm"))))))))

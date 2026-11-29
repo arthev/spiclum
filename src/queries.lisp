@@ -79,12 +79,14 @@
 
 (defun satisfies-simple-filter-p (instance filter class)
   (destructuring-bind (slot-name comp-value) filter
-    (let ((slot-value (slot-value instance slot-name)))
-      (if (functionp comp-value)
-          (funcall comp-value slot-value)
-          (funcall (equality (slot-by-name class slot-name))
-                   slot-value
-                   comp-value)))))
+    (multiple-value-bind (slot-value boundp)
+        (guarded-slot-value instance slot-name)
+      (when boundp
+        (if (functionp comp-value)
+            (funcall comp-value slot-value)
+            (funcall (equality (slot-by-name class slot-name))
+                     slot-value
+                     comp-value))))))
 
 (defun satisfies-filter-p (instance where class)
   (labels ((%satisfies-filter-p (form)
