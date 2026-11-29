@@ -193,6 +193,13 @@
                           :i-bottom 'yoodledy-moo)
               :destructuring-lambda (fn instance &rest initargs)))
 
+(5am:test :delete-object-serialization
+  (call-tests :generic :delete-object
+              :instance (apply #'make-instance 'bottom
+                               *sample-bottom-unoccupied-plist*)
+              :call (list 'delete-object instance)
+              :destructuring-lambda (fn obj)))
+
 (5am:test :ensure-class-using-metaclass-serialization
   (labels ((e-c-u-m-s-compare (original serialized)
              (cond ((functionp original)

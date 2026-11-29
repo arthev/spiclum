@@ -248,6 +248,10 @@ acceptable-persistent-slot-value-type-p."))
                       &key instance)
   (instance->make-instance-form instance))
 
+(defmethod serialize ((generic (eql :delete-object))
+                      &key obj)
+  `(delete-object ,(serialize-object obj)))
+
 (defparameter *e-c-u-m-args-filter*
   #+sbcl
   '(sb-pcl::safe-p sb-pcl::source)

@@ -24,7 +24,11 @@ to ensure that no prevalence-object holds a reference
 to the deleted object."
   (check-type obj prevalence-object)
   (with-recursive-locks (all-prevalence-slot-locks-for obj)
-    (prevalence-remove-instance obj)))
+    (as-transaction
+        ((:do (prevalence-remove-instance obj)
+          :undo (prevalence-insert-instance obj)))
+      (key-args (obj) serialize :delete-object)
+      obj)))
 
 ;;;; worlds
 

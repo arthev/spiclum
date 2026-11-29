@@ -107,3 +107,33 @@
         (5am:is (equal '(1 2 3) (a (car objs))))
         (5am:is (equal 'ok (some-slot (car objs)))))
       (setf *prevalence-system* real-prevalence-system))))
+
+(5am:test :delete-object-persists-across-load-world
+  (let* ((directory (user-homedir-pathname))
+         (name "spiclum-test")
+         (path (merge-pathnames (make-pathname :name name) directory))
+         (real-prevalence-system *prevalence-system*))
+    (unwind-protect
+         (flet ((list-files (type)
+                  (list-directory-for-type
+                   (uiop/pathname:pathname-directory-pathname path)
+                   type)))
+           (ensure-directories-exist path)
+           (mapc #'uiop:delete-file-if-exists
+                 (mapappend #'list-files (list *world-filename* *log-filename*)))
+           (load-world :directory directory :name name)
+           (defpclass delete-test-class ()
+             ((a :initarg :a :accessor a :key :unique :equality #'equal)))
+           (let ((inst1 (make-instance 'delete-test-class :a "drop-me"))
+                 (inst2 (make-instance 'delete-test-class :a "keep-me")))
+             (declare (ignore inst2))
+             (delete-object inst1)
+             (5am:is (null (query :select :the :class delete-test-class :where (a "drop-me")))))
+           ;; Reload directly from transaction log (without save-world)
+           (load-world :directory directory :name name)
+           (5am:is (null (query :select :the :class delete-test-class :where (a "drop-me"))))
+           (5am:is (= 1 (length (query :class delete-test-class))))
+           ;; Unique key from deleted object must be reusable after reload
+           (let ((inst3 (make-instance 'delete-test-class :a "drop-me")))
+             (5am:is (eq inst3 (query :select :the :class delete-test-class :where (a "drop-me"))))))
+      (setf *prevalence-system* real-prevalence-system))))
