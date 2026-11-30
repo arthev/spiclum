@@ -11,53 +11,54 @@
 
 ;;;; Class Hierarchy for Testing
 
-(defpclass top ()
-  ((pu-top
-    :initarg :pu-top
-    :key :unique
-    :equality #'equal
-    :accessor pu-top)
-   (i-top
-    :initarg :i-top
-    :key :index
-    :equality #'equalp
-    :accessor i-top)
-   (cu-top
-    :initarg :cu-top
-    :key :class-unique
-    :accessor cu-top)
-   (nil-top
-    :initarg :nil-top
-    :accessor nil-top)))
+(let ((*prevalence-system* nil))
+  (defpclass top ()
+    ((pu-top
+      :initarg :pu-top
+      :key :unique
+      :equality #'equal
+      :accessor pu-top)
+     (i-top
+      :initarg :i-top
+      :key :index
+      :equality #'equalp
+      :accessor i-top)
+     (cu-top
+      :initarg :cu-top
+      :key :class-unique
+      :accessor cu-top)
+     (nil-top
+      :initarg :nil-top
+      :accessor nil-top)))
 
-(defpclass left (top)
-  ((pu-left
-    :initarg :pu-left
-    :key :unique
-    :equality #'equal
-    :accessor pu-left)
-   (middle
-    :initarg :middle
-    :key :unique
-    :accessor middle)))
+  (defpclass left (top)
+    ((pu-left
+      :initarg :pu-left
+      :key :unique
+      :equality #'equal
+      :accessor pu-left)
+     (middle
+      :initarg :middle
+      :key :unique
+      :accessor middle)))
 
-(defpclass right (top)
-  ((pu-right
-    :initarg :pu-right
-    :key :unique
-    :equality #'equal
-    :accessor pu-right)
-   (middle
-    :initarg :middle
-    :key :unique
-    :accessor middle)))
+  (defpclass right (top)
+    ((pu-right
+      :initarg :pu-right
+      :key :unique
+      :equality #'equal
+      :accessor pu-right)
+     (middle
+      :initarg :middle
+      :key :unique
+      :accessor middle)))
 
-(defpclass bottom (left right)
-  ((i-bottom
-    :initarg :i-bottom
-    :key :index
-    :equality #'equalp
-    :accessor i-bottom)))
+  (defpclass bottom (left right)
+    ((i-bottom
+      :initarg :i-bottom
+      :key :index
+      :equality #'equalp
+      :accessor i-bottom))))
 
 
 (defun hierarchy ()
