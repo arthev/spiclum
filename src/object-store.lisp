@@ -106,6 +106,11 @@
 
 (defmethod initialize-instance :after ((instance prevalence-system)
                                        &key storage-path storage-timestamp &allow-other-keys)
+  (maphash (lambda (name definition)
+             (when (find-class name nil)
+               (setf (gethash name (class-definition-store instance))
+                     definition)))
+           *initial-class-definitions*)
   (ensure-directories-exist storage-path)
   (let ((timestamp (compute-timestamp storage-path storage-timestamp)))
     (update-prevalence-system-for-timestamp instance timestamp))
@@ -134,6 +139,14 @@
                   maximize uuid)))))
 
 ;;;; 1. Class definition access
+
+(defvar *initial-class-definitions* (make-hash-table)
+  "Prevalence-class definitions evaluated while *PREVALENCE-SYSTEM* is NIL,
+used to seed CLASS-DEFINITION-STORE on new PREVALENCE-SYSTEM instances.")
+
+(defun register-initial-class-definition (name args)
+  (setf (gethash name *initial-class-definitions*)
+        (list* name args)))
 
 (defun register-last-class-definition (name args)
   (setf (gethash name (class-definition-store *prevalence-system*))

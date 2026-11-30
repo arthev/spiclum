@@ -194,10 +194,14 @@
 (5am:test :class-definition-registers-in-prevalence-system
   (let ((*prevalence-system* (test-prevalence-system)))
     (ignore-errors (setf (find-class 'class-definition-test-class) nil))
-    (5am:is (zerop (hash-table-count (class-definition-store *prevalence-system*))))
+    (5am:is (null (set-exclusive-or
+                   '(top left right bottom)
+                   (hash-keys (class-definition-store *prevalence-system*)))))
     (eval '(defpclass class-definition-test-class ()
             (a b c)))
-    (5am:is (plusp (hash-table-count (class-definition-store *prevalence-system*))))
+    (5am:is (null (set-exclusive-or
+                   '(top left right bottom class-definition-test-class)
+                   (hash-keys (class-definition-store *prevalence-system*)))))
     (destructuring-bind (name &key direct-slots &allow-other-keys)
         (gethash 'class-definition-test-class (class-definition-store *prevalence-system*))
       (declare (ignorable name))
@@ -216,7 +220,9 @@
 (5am:test :class-definition-updates-object-store-indexes
   (let ((*prevalence-system* (test-prevalence-system)))
     (ignore-errors (setf (find-class 'class-definition-test-class) nil))
-    (5am:is (zerop (hash-table-count (class-definition-store *prevalence-system*))))
+    (5am:is (null (set-exclusive-or
+                   '(top left right bottom)
+                   (hash-keys (class-definition-store *prevalence-system*)))))
     (eval '(defpclass class-definition-test-class ()
             ((a :initarg :a :key :index :equality #'equalp)
              (b :initarg :b :key :unique :equality #'equalp)
@@ -238,10 +244,14 @@
 (5am:test :class-definition-errors-on-index-collision
   (let ((*prevalence-system* (test-prevalence-system)))
     (ignore-errors (setf (find-class 'class-definition-test-class) nil))
-    (5am:is (zerop (hash-table-count (class-definition-store *prevalence-system*))))
+    (5am:is (null (set-exclusive-or
+                   '(top left right bottom)
+                   (hash-keys (class-definition-store *prevalence-system*)))))
     (eval '(defpclass class-definition-test-class ()
             ((a :initarg :a))))
-    (5am:is (plusp (hash-table-count (class-definition-store *prevalence-system*))))
+    (5am:is (null (set-exclusive-or
+                   '(top left right bottom class-definition-test-class)
+                   (hash-keys (class-definition-store *prevalence-system*)))))
     (let ((i1 (make-instance 'class-definition-test-class :a 5))
           (i2 (make-instance 'class-definition-test-class :a 5))
           (the-class (find-class 'class-definition-test-class)))

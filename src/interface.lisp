@@ -32,6 +32,32 @@ to the deleted object."
 
 ;;;; worlds
 
+(defun ordered-class-definitions (store)
+  "Return live class definitions from STORE ordered superclasses-first.
+
+Serialized ENSURE-CLASS forms reference direct superclasses via (FIND-CLASS ...),
+so superclasses must be emitted before subclasses. Note that DEFPCLASS injects
+PREVALENCE-OBJECT as a direct superclass of every persistent class, so we
+topologically traverse CLASS-DIRECT-SUPERCLASSES rather than BFS from
+PREVALENCE-OBJECT."
+  (let ((visited (make-hash-table))
+        (ordered nil))
+    (labels ((visit (name)
+               (unless (gethash name visited)
+                 (setf (gethash name visited) t)
+                 (lwhen (def (gethash name store))
+                   (lwhen (class (find-class name nil))
+                     (dolist (super (c2mop:class-direct-superclasses class))
+                       (lwhen (super-name (class-name super))
+                         (when (gethash super-name store)
+                           (visit super-name))))
+                     (push def ordered))))))
+      (maphash (lambda (name def)
+                 (declare (ignore def))
+                 (visit name))
+               store))
+    (nreverse ordered)))
+
 (defun save-world (&key directory name)
   "Save a new world as per DIRECTORY and NAME.
 
@@ -52,12 +78,10 @@ and the set of instances of prevalence-object."
                                           (ANSI-time))
   (initialize-prevalence-system-files *prevalence-system*)
   (let ((*saving-world-p* t))
-    (maphash
-     (lambda (name last-definition)
-       (declare (ignore name))
-       (destructuring-bind (name &rest args) last-definition
-         (key-args (name args) serialize :ensure-class-using-metaclass)))
-     (class-definition-store *prevalence-system*))
+    (dolist (definition (ordered-class-definitions
+                         (class-definition-store *prevalence-system*)))
+      (destructuring-bind (name &rest args) definition
+        (key-args (name args) serialize :ensure-class-using-metaclass)))
     (dolist (instance (find-all (find-class 'prevalence-object)))
       (serialize :make-instance :instance instance)))
   :ok)

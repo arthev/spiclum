@@ -67,19 +67,25 @@
       (load-world :directory directory :name name)
       (ignore-errors (setf (find-class 'some-standard-class) nil))
       (ignore-errors (setf (find-class 'some-prevalent-class) nil))
-      (5am:is (zerop (hash-table-count (class-definition-store *prevalence-system*))))
+      (5am:is (null (set-exclusive-or
+                     '(top left right bottom)
+                     (hash-keys (class-definition-store *prevalence-system*)))))
       (eval '(defpclass some-prevalent-class (some-standard-class)
               ((a
                 :initarg :a
                 :accessor a
                 :equality #'equal
                 :key :unique))))
-      (5am:is (= 1 (hash-table-count (class-definition-store *prevalence-system*))))
+      (5am:is (null (set-exclusive-or
+                     '(top left right bottom some-prevalent-class)
+                     (hash-keys (class-definition-store *prevalence-system*)))))
       (eval '(defclass some-standard-class ()
               ((some-slot
                 :accessor some-slot
                 :initarg :some-slot))))
-      (5am:is (= 2 (hash-table-count (class-definition-store *prevalence-system*))))
+      (5am:is (null (set-exclusive-or
+                     '(top left right bottom some-prevalent-class some-standard-class)
+                     (hash-keys (class-definition-store *prevalence-system*)))))
       (let ((obj (make-instance 'some-prevalent-class
                                 :a '(1 2 3)
                                 :some-slot 'ok)))
@@ -101,7 +107,9 @@
       (ignore-errors (setf (find-class 'some-prevalent-class) nil))
       (setf *prevalence-system* nil)
       (load-world :directory directory :name name)
-      (5am:is (= 2 (hash-table-count (class-definition-store *prevalence-system*))))
+      (5am:is (null (set-exclusive-or
+                     '(top left right bottom some-prevalent-class some-standard-class)
+                     (hash-keys (class-definition-store *prevalence-system*)))))
       (let ((objs (query :class some-standard-class)))
         (5am:is (= 1 (length objs)))
         (5am:is (equal '(1 2 3) (a (car objs))))
@@ -136,4 +144,52 @@
            ;; Unique key from deleted object must be reusable after reload
            (let ((inst3 (make-instance 'delete-test-class :a "drop-me")))
              (5am:is (eq inst3 (query :select :the :class delete-test-class :where (a "drop-me"))))))
+      (setf *prevalence-system* real-prevalence-system))))
+
+(5am:test :pre-boot-defpclass-rollback-and-save-world
+  (let* ((directory (user-homedir-pathname))
+         (name "spiclum-test")
+         (path (merge-pathnames (make-pathname :name name) directory))
+         (real-prevalence-system *prevalence-system*)
+         (*initial-class-definitions* (make-hash-table)))
+    (unwind-protect
+         (flet ((list-files (type)
+                  (list-directory-for-type
+                   (uiop/pathname:pathname-directory-pathname path)
+                   type)))
+           (ensure-directories-exist path)
+           (mapc #'uiop:delete-file-if-exists
+                 (mapappend #'list-files (list *world-filename* *log-filename*)))
+           (ignore-errors (setf (find-class 'preboot-sub) nil))
+           (ignore-errors (setf (find-class 'preboot-base) nil))
+           ;; 1. Define hierarchy while *prevalence-system* is NIL (simulating ASDF boot)
+           (setf *prevalence-system* nil)
+           (eval '(defpclass preboot-base ()
+                   ((k :initarg :k :accessor k :initform nil))))
+           (eval '(defpclass preboot-sub (preboot-base)
+                   ((v :initarg :v :accessor v :initform 1))))
+           ;; 2. Boot world: class-definition-store is seeded, so failed live redefinition rolls back
+           (load-world :directory directory :name name)
+           (5am:is (null (set-exclusive-or
+                          '(preboot-base preboot-sub)
+                          (hash-keys (class-definition-store *prevalence-system*)))))
+           (let ((o1 (make-instance 'preboot-sub :k "dup" :v 10))
+                 (o2 (make-instance 'preboot-sub :k "dup" :v 20)))
+             (declare (ignore o1 o2))
+             (5am:signals non-unique-unique-keys
+               (eval '(defpclass preboot-base ()
+                       ((k :initarg :k :accessor k :initform nil
+                           :key :unique :equality #'equal)))))
+             (5am:is (= 2 (length (query :class preboot-sub)))))
+           ;; 3. Save world: pre-boot classes are emitted superclasses-first into .world
+           (sleep 1)
+           (save-world)
+           (setf (find-class 'preboot-sub) nil
+                 (find-class 'preboot-base) nil
+                 *prevalence-system* nil)
+           (let ((*initial-class-definitions* (make-hash-table)))
+             (load-world :directory directory :name name)
+             (5am:is (= 2 (length (query :class preboot-sub))))))
+      (ignore-errors (setf (find-class 'preboot-sub) nil))
+      (ignore-errors (setf (find-class 'preboot-base) nil))
       (setf *prevalence-system* real-prevalence-system))))
