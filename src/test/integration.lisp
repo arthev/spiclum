@@ -179,3 +179,71 @@ bindings, create a unique temporary world directory and name, provide
     (let ((*initial-class-definitions* (make-hash-table)))
       (load-world :directory directory :name name)
       (5am:is (= 2 (length (query :class preboot-sub)))))))
+
+(5am:test :circular-prevalence-objects
+  (with-temp-world (directory name)
+    (eval '(defpclass alpha ()
+             ((id :initarg :id :accessor alpha-id :key :unique :equality #'equal)
+              (partner :initarg :partner :initform nil :accessor alpha-partner
+                       :key :index :equality #'eq)
+              (betas :initarg :betas :initform nil :accessor alpha-betas
+                     :key :index :equality #'equal)
+              (note :initarg :note :initform nil :accessor alpha-note))))
+    (eval '(defpclass beta ()
+             ((id :initarg :id :accessor beta-id :key :unique :equality #'equal)
+              (partner :initarg :partner :initform nil :accessor beta-partner
+                       :key :index :equality #'eq)
+              (alphas :initarg :alphas :initform nil :accessor beta-alphas
+                      :key :index :equality #'equal))))
+    (let ((reinit-method
+            (eval '(defmethod reinitialize-instance :after ((a alpha) &key)
+                     (assert (not (thunkp (alpha-partner a))))
+                     (assert (every (complement #'thunkp) (alpha-betas a)))))))
+      (unwind-protect
+           (let ((a1 (make-instance 'alpha :id "a1"))
+                 (a2 (make-instance 'alpha :id "a2"))
+                 (b1 (make-instance 'beta :id "b1"))
+                 (b2 (make-instance 'beta :id "b2")))
+             (setf (slot-value a1 'partner) b1
+                   (slot-value a1 'betas) (list b1 b2)
+                   (slot-value a2 'partner) b1
+                   (slot-value a2 'betas) (list b1)
+                   (slot-value b1 'partner) a1
+                   (slot-value b1 'alphas) (list a1 a2)
+                   (slot-value b2 'partner) a1
+                   (slot-value b2 'alphas) (list a1))
+             (sleep 1)
+             (save-world)
+             ;; Record a post-snapshot .log transaction that inspects .world-loaded references
+             (reinitialize-instance a1 :note :after-snapshot)
+             (load-world :directory directory :name name)
+             (let ((na1 (query :select :the :class alpha :where (id "a1")))
+                   (na2 (query :select :the :class alpha :where (id "a2")))
+                   (nb1 (query :select :the :class beta :where (id "b1")))
+                   (nb2 (query :select :the :class beta :where (id "b2"))))
+               (5am:is (not (eq a1 na1)))
+               (5am:is (not (eq b1 nb1)))
+               (5am:is (eq :after-snapshot (funcall 'alpha-note na1)))
+               ;; Direct and list circular references preserve EQ referentiality
+               (5am:is (eq nb1 (funcall 'alpha-partner na1)))
+               (5am:is (eq na1 (funcall 'beta-partner nb1)))
+               (5am:is (equal (list nb1 nb2) (funcall 'alpha-betas na1)))
+               (5am:is (equal (list nb1) (funcall 'alpha-betas na2)))
+               (5am:is (equal (list na1 na2) (funcall 'beta-alphas nb1)))
+               (5am:is (equal (list na1) (funcall 'beta-alphas nb2)))
+               ;; Indexed lookups on forced compound and direct references work
+               (5am:is (equal (list na1)
+                              (query :class alpha :where (betas (list nb1 nb2)))))
+               (5am:is (equal (list nb2)
+                              (query :class beta :where (alphas (list na1)))))
+               (5am:is (= 2 (length (query :class alpha :where (partner nb1)))))
+               ;; No leaked THUNK keys remain in index lookup tables
+               (dolist (store (list (prevalence-lookup-store 'alpha 'partner)
+                                    (prevalence-lookup-store 'alpha 'betas)
+                                    (prevalence-lookup-store 'beta 'partner)
+                                    (prevalence-lookup-store 'beta 'alphas)))
+                 (5am:is-false (some (lambda (k)
+                                       (or (thunkp k)
+                                           (and (listp k) (some #'thunkp k))))
+                                     (hash-keys store))))))
+        (remove-method #'reinitialize-instance reinit-method)))))

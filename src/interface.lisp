@@ -102,8 +102,8 @@ DIRECTORY is a pathname representing the directory (and whatever else necessary)
   (let ((*package* (find-package :spiclum))
         (*persisting-p* nil))
     (load (world-file *prevalence-system*))
-    (load (log-file *prevalence-system*))
     (force-all-thunks)
+    (load (log-file *prevalence-system*))
     (reset-uuid-seed-for-object-store)))
 
 

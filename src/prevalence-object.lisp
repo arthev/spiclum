@@ -23,9 +23,26 @@ Further, it defines some slots used by the object-store."))
       `(find-by-uuid ,(uuid instance))))
 
 (defmethod force ((instance prevalence-object))
-  (do-bound-slots (slotd instance :name slot-name :value slot-value)
-    (setf (slot-value instance slot-name)
-          (force slot-value)))
+  (let ((class (class-of instance)))
+    (do-bound-slots (slotd instance :name slot-name :value slot-value)
+      (unless (member slot-name '(uuid reverse-class-lookup))
+        ;; Compound slot values (lists, arrays, hash-tables) are forced in
+        ;; place, which would mutate live keys in HASH-STORE before a normal
+        ;; SETF could remove the old entry. For keyed slots, remove under the
+        ;; pre-force key first, force, write the raw slot, and re-index.
+        (if (key slotd)
+            (let ((locks (prevalence-slot-locks class (list slotd))))
+              (with-recursive-locks locks
+                (prevalence-remove-class-slot class slotd slot-value instance))
+              (let ((forced-value (force slot-value)))
+                (with-ignored-prevalence
+                  (setf (c2mop:slot-value-using-class class instance slotd)
+                        forced-value))
+                (with-recursive-locks locks
+                  (prevalence-insert-class-slot class slotd forced-value instance))))
+            (with-ignored-prevalence
+              (setf (c2mop:slot-value-using-class class instance slotd)
+                    (force slot-value)))))))
   instance)
 
 ;;;; -1. Helpers

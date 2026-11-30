@@ -26,17 +26,20 @@
 
 (defgeneric force (object))
 
-(defvar *thunk-table* (make-hash-table))
+(defvar *thunk-table* nil)
 
 (defmethod force :around (object)
-  (if (gethash object *thunk-table*)
-      (if (typep object 'thunk)
-          (with-slots (value) object
-            value)
-          object)
-      (prog2 (setf (gethash object *thunk-table*) object)
-          (call-next-method)
-        (remhash object *thunk-table*))))
+  (let ((*thunk-table* (or *thunk-table* (make-hash-table))))
+    (if (thunkp object)
+        (call-next-method)
+        (multiple-value-bind (cached present-p)
+            (gethash object *thunk-table*)
+          (if present-p
+              cached
+              (progn
+                (setf (gethash object *thunk-table*) object)
+                (setf (gethash object *thunk-table*)
+                      (call-next-method))))))))
 
 (defmethod force (object)
   object)
@@ -48,9 +51,9 @@
   (with-slots (value %forced-p) thunk
     (unless %forced-p
       (setf value (funcall value)
-            value (force value)
-            %forced-p t))
-    (force value)))
+            %forced-p t
+            value (force value)))
+    value))
 
 (defmethod force ((tree list))
   ;; TODO: Handle circularity
@@ -75,7 +78,8 @@
   ht)
 
 (defun force-all-thunks ()
-  (mapc #'force (find-all (find-class 'prevalence-object))))
+  (let ((*thunk-table* (make-hash-table)))
+    (mapc #'force (find-all (find-class 'prevalence-object)))))
 
 ;;; Miscellaneous
 

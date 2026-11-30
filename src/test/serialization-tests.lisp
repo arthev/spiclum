@@ -151,6 +151,18 @@
                         *sample-bottom-unoccupied-plist*)))
     (data-tests bottom #'eq)))
 
+(5am:test :thunk-forcing
+  (let* ((calls 0)
+         (t1 (thunk (incf calls) 'resolved))
+         (items (list t1 t1)))
+    (5am:is (equal '(resolved resolved) (force items)))
+    (5am:is (eq 'resolved (force t1)))
+    (5am:is (= 1 calls))
+    (5am:is (null *thunk-table*)))
+  (let ((boom (thunk (error "thunk failure"))))
+    (5am:signals error (force boom))
+    (5am:is (null *thunk-table*))))
+
 (5am:test :slot-makunbound-using-class-serialization
   (call-tests :generic :slot-makunbound-using-class
               :instance (apply #'make-instance 'bottom
