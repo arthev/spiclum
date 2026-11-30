@@ -241,25 +241,71 @@ acceptable-persistent-slot-value-type-p."))
 (defgeneric serialize (generic &key &allow-other-keys)
   (:documentation "keyword params per method generally match GENERIC."))
 
-(defmethod serialize :around (generic &key &allow-other-keys)
+(defgeneric serialize-write-entry (generic form &key &allow-other-keys))
+
+(defmethod serialize :around (generic &rest args &key &allow-other-keys)
   (when *persisting-p*
     (prog1-let (form (call-next-method))
-      (serialize-write form))))
+      (apply #'serialize-write-entry generic form args))))
 
-(defmethod serialize ((generic (eql :slot-makunbound-using-class))
-                      &key class object slotd)
+(defmethod serialize-write-entry (generic form &key &allow-other-keys)
+  (declare (ignore generic))
+  (serialize-write form))
+
+(defmethod serialize-write-entry ((generic (eql :make-instances-obsolete))
+                                  forms &key class &allow-other-keys)
+  (serialize-write-expanded-transaction
+   (format nil "MAKE-INSTANCES-OBSOLETE ~S" (class-name class))
+   forms))
+
+(defun slot-makunbound-form (class object slotd)
   `(c2mop:slot-makunbound-using-class ,(serialize-object class)
                                       ,(serialize-object object)
                                       (slot-by-name ,(serialize-object class)
                                                     ',(c2mop:slot-definition-name slotd))))
 
-(defmethod serialize ((generic (eql :setf-slot-value-using-class))
-                      &key new-value class instance slotd)
+(defun setf-slot-value-form (new-value class instance slotd)
   `(setf (c2mop:slot-value-using-class ,(serialize-object class)
                                        ,(serialize-object instance)
                                        (slot-by-name ,(serialize-object class)
                                                      ',(c2mop:slot-definition-name slotd)))
          ,(serialize-object new-value)))
+
+(defun unique-key-slot-p (slotd)
+  (member (key slotd) '(:unique :class-unique)))
+
+(defun expanded-slot-diff-forms (instances slot->value-maps)
+  "Emit slot-makunbound forms (including vacating old :unique/:class-unique keys)
+before setf forms so overlapping unique shifts/swaps replay without collision."
+  (let (unbind-forms setf-forms)
+    (mapc (lambda (instance old-map)
+            (let ((class (class-of instance)))
+              (dolist (slotd (compute-slot-diff-against-slot->value-map instance old-map))
+                (let ((slot-name (c2mop:slot-definition-name slotd)))
+                  (multiple-value-bind (value boundp)
+                      (guarded-slot-value instance slot-name)
+                    (if (not boundp)
+                        (push (slot-makunbound-form class instance slotd) unbind-forms)
+                        (progn
+                          (when (and (unique-key-slot-p slotd)
+                                     (nth-value 1 (gethash slot-name old-map)))
+                            (push (slot-makunbound-form class instance slotd) unbind-forms))
+                          (push (setf-slot-value-form value class instance slotd) setf-forms))))))))
+          instances slot->value-maps)
+    (nconc (nreverse unbind-forms) (nreverse setf-forms))))
+
+(defmethod serialize ((generic (eql :slot-makunbound-using-class))
+                      &key class object slotd)
+  (slot-makunbound-form class object slotd))
+
+(defmethod serialize ((generic (eql :setf-slot-value-using-class))
+                      &key new-value class instance slotd)
+  (setf-slot-value-form new-value class instance slotd))
+
+(defmethod serialize ((generic (eql :make-instances-obsolete))
+                      &key class instances slot->value-maps)
+  (declare (ignore class))
+  (expanded-slot-diff-forms instances slot->value-maps))
 
 (defmethod serialize ((generic (eql :make-instance))
                       &key instance)
@@ -325,15 +371,26 @@ acceptable-persistent-slot-value-type-p."))
                           ,@(mapcar #'serialize-object initargs)))
 ;;;; 3. IO
 
+(defmacro with-serialization-stream ((stream-var) &body body)
+  `(bt:with-lock-held (*serialization-lock*)
+     (with-open-file (,stream-var (if *saving-world-p* ; can stuff stream into a global to save on opens/closes
+                                      (world-file *prevalence-system*)
+                                      (log-file *prevalence-system*))
+                                  :direction :output
+                                  :if-exists :append
+                                  :if-does-not-exist :create)
+       (let ((*package* (find-package :spiclum)))
+         ,@body
+         ;; gives durability dependent on how the lisp implementation treats finish-output
+         (finish-output ,stream-var)))))
+
 (defun serialize-write (form)
-  (bt:with-lock-held (*serialization-lock*)
-    (with-open-file (out (if *saving-world-p* ; can stuff stream into a global to save on opens/closes
-                             (world-file *prevalence-system*)
-                             (log-file *prevalence-system*))
-                         :direction :output
-                         :if-exists :append
-                         :if-does-not-exist :create)
-      (let ((*package* (find-package :spiclum)))
-        (format out "~S~%" form)
-        ;; gives durability dependent on the lisp implementation treats  finish-output
-        (finish-output out)))))
+  (with-serialization-stream (out)
+    (format out "~S~%" form)))
+
+(defun serialize-write-expanded-transaction (label forms)
+  (with-serialization-stream (out)
+    (format out ";; Begin expanded transaction: ~A~%" label)
+    (dolist (form forms)
+      (format out "~S~%" form))
+    (format out ";; End expanded transaction: ~A~%" label)))

@@ -318,3 +318,58 @@ bindings, create a unique temporary world directory and name, provide
       (5am:is (eq :migrated (funcall 'evolving-status reloaded)))
       (5am:is (equal (list reloaded)
                      (query :class evolving-item :where (status :migrated)))))))
+
+(5am:test :standalone-make-instances-obsolete-persists-expanded-transaction
+  (with-temp-world (directory name)
+    (eval '(defpclass migrated-node ()
+             ((name :initarg :name :accessor migrated-name :key :unique :equality #'equal)
+              (seq :initarg :seq :accessor migrated-seq :key :unique :equality #'eql)
+              (score :initarg :score :accessor migrated-score :key :index :equality #'eql)
+              (legacy :initarg :legacy :accessor migrated-legacy))))
+    (eval '(defpclass migrated-sub (migrated-node) ()))
+    ;; Insert in jumbled order across parent and subclass: 4, 1, 5, 3, 2
+    (make-instance 'migrated-node :name "n4" :seq 4 :score 40 :legacy "old-4")
+    (make-instance 'migrated-sub  :name "n1" :seq 1 :score 10 :legacy "old-1")
+    (make-instance 'migrated-node :name "n5" :seq 5 :score 50 :legacy "old-5")
+    (make-instance 'migrated-sub  :name "n3" :seq 3 :score 30 :legacy "old-3")
+    (make-instance 'migrated-node :name "n2" :seq 2 :score 20 :legacy "old-2")
+    ;; Permute :unique seq in closed cycles (1->2->4->1 and 3<->5) so EVERY target
+    ;; key is already occupied regardless of serialization order, then remove method
+    (let ((uirc-method
+            (eval '(defmethod update-instance-for-redefined-class :after
+                       ((inst migrated-node) added discarded plist &key)
+                     (declare (ignore added discarded plist))
+                     (setf (slot-value inst 'seq)
+                           (ecase (slot-value inst 'seq)
+                             (1 2)
+                             (2 4)
+                             (4 1)
+                             (3 5)
+                             (5 3))
+                           (slot-value inst 'score) (* 2 (slot-value inst 'score)))
+                     (slot-makunbound inst 'legacy)))))
+      (unwind-protect
+           (make-instances-obsolete 'migrated-node)
+        (remove-method #'update-instance-for-redefined-class uirc-method)))
+    (let ((log-text (uiop:read-file-string (log-file *prevalence-system*))))
+      (5am:is-true (search ";; Begin expanded transaction: MAKE-INSTANCES-OBSOLETE MIGRATED-NODE"
+                           log-text))
+      (5am:is-true (search ";; End expanded transaction: MAKE-INSTANCES-OBSOLETE MIGRATED-NODE"
+                           log-text)))
+    ;; Reloading the log vacates old :unique keys before setting permuted ones
+    ;; and reproduces the migrated state without the removed method
+    (load-world :directory directory :name name)
+    (dolist (expected '(("n1" 2 20)
+                        ("n2" 4 40)
+                        ("n4" 1 80)
+                        ("n3" 5 60)
+                        ("n5" 3 100)))
+      (destructuring-bind (node-name expected-seq expected-score) expected
+        (let ((by-name (query :select :the :class migrated-node :where (name node-name)))
+              (by-seq  (query :select :the :class migrated-node :where (seq expected-seq))))
+          (5am:is-true by-name)
+          (5am:is (eq by-name by-seq))
+          (5am:is (= expected-score (funcall 'migrated-score by-name)))
+          (5am:is-false (slot-boundp by-name 'legacy))
+          (5am:is (equal (list by-name)
+                         (query :class migrated-node :where (score expected-score)))))))))

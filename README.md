@@ -64,7 +64,7 @@ There are only three places where reader conditionals appear, though. So the amo
 
 ## Design
 
-SPICLUM exists because I wanted data persistence without having to fiddle with database installations/setups (for ORMs), and the existent libraries for object prevalence in Lisp required more explicit actions than I wanted. Why create transaction objects when the metaobject protocol defines actions for updating the state of objects, and we can simply make use of those *as* the transactional actions? As such, SPICLUM treats the following generic functions as transactional actions: `slot-makunbound-using-class`, `(setf slot-value-using-class)`, `make-instance`, `ensure-class-using-metaclass`, `change-class`, `reinitialize-instance`. That *should* be all normal ways to change an instance or a class.
+SPICLUM exists because I wanted data persistence without having to fiddle with database installations/setups (for ORMs), and the existent libraries for object prevalence in Lisp required more explicit actions than I wanted. Why create transaction objects when the metaobject protocol defines actions for updating the state of objects, and we can simply make use of those *as* the transactional actions? As such, SPICLUM treats the following generic functions as transactional actions: `slot-makunbound-using-class`, `(setf slot-value-using-class)`, `make-instance`, `ensure-class-using-metaclass`, `make-instances-obsolete`, `change-class`, `reinitialize-instance` (plus `delete-object`). That *should* be all normal ways to change an instance or a class.
 
 SPICLUM achieves persistence by serializing calls to the above transactional actions as code: there's a "world" file, containing the state of the world at the time the world was saved last, and then a "log" file that records changes following the world file. Hence creating a new world file compacts the required transaction replay.
 
@@ -82,7 +82,7 @@ Since preserving referentiality in general would require analysing the whole wor
 
 Deserializing a `prevalence-object` (from either a world file or transaction log) allocates the instance via `allocate-instance` and restores its bound slots directly, rather than calling `make-instance`. Consequently, `:initform`s and `initialize-instance` / `shared-initialize` methods do *not* re-run when loading a world: unbound slots remain unbound even when their slot definitions carry `:initform`s, and extra non-slot initargs used only during initial construction need no custom serialization once their effect is reflected in slot state. Conversely, any non-slot side-effects attached to `initialize-instance` must be persisted or reconstructed separately by the application.
 
-A programmer calling make-instances-obsolete on a prevalence-class is undefined behaviour. (The calls that happen through defclass or ensure-class-using-metaclass are well-defined.)
+Explicit calls to `make-instances-obsolete` on a `prevalence-class` (or its symbol name) eagerly update all instances of that class and its subclasses, updating indexes transactionally and recording the resulting per-instance slot changes in the transaction log as a comment-delimited expanded transaction (so interactive or short-lived `update-instance-for-redefined-class` migrations survive log replay even after the migration method is removed).
 
 Specifying a class-allocated slot as a key is an error (i.e. a class-allocated slot must have `:key nil`).
 

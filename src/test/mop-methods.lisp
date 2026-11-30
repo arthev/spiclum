@@ -374,6 +374,100 @@
       (check-lookup-finds-object p1)
       (check-lookup-finds-object c1))))
 
+(defvar *test-mio-mode* :migrate)
+
+(5am:test :standalone-make-instances-obsolete-updates-indexes-and-rolls-back
+  (let ((*prevalence-system* (test-prevalence-system))
+        (*test-mio-mode* :migrate))
+    (remove-class-from-image 'mio-sub)
+    (remove-class-from-image 'mio-base)
+    (unwind-protect
+         (progn
+           (eval '(defpclass mio-base ()
+                   ((a :initarg :a :key :unique :equality #'eql)
+                    (tag :initarg :tag :key :index :equality #'eq))))
+           (eval '(defpclass mio-sub (mio-base)
+                   ((b :initarg :b :key :unique :equality #'equal))))
+           (let ((p1 (make-instance (find-class 'mio-base) :a 1 :tag :old))
+                 (p2 (make-instance (find-class 'mio-base) :a 2 :tag :old))
+                 (c1 (make-instance (find-class 'mio-sub) :a 3 :tag :old :b "sub"))
+                 (seen 0)
+                 (uirc-calls 0)
+                 (uirc-method nil))
+             (setf uirc-method
+                   (eval `(defmethod update-instance-for-redefined-class :after
+                              ((inst mio-base) added discarded plist &key)
+                            (declare (ignore added discarded plist))
+                            (funcall ,(lambda () (incf uirc-calls)))
+                            (ecase *test-mio-mode*
+                              (:noop nil)
+                              (:migrate
+                               (incf (slot-value inst 'a) 100)
+                               (when (typep inst 'mio-sub)
+                                 (slot-makunbound inst 'tag)))
+                              (:collide
+                               (setf (slot-value inst 'a) :collision))
+                              (:mid-loop-error
+                               (if (= 1 (funcall ,(lambda () (incf seen))))
+                                   (setf (slot-value inst 'a) 999)
+                                   (error "mid-loop migration failure")))))))
+             (unwind-protect
+                  (progn
+                    (5am:is (eq 'mio-base (make-instances-obsolete 'mio-base)))
+                    (5am:is (= 3 uirc-calls))
+                    ;; Queries find updated instances immediately without touching slot-value first
+                    (5am:is (eq p1 (query :select :the :class mio-base :where (a 101))))
+                    (5am:is (eq p2 (query :select :the :class mio-base :where (a 102))))
+                    (5am:is (eq c1 (query :select :the :class mio-base :where (a 103))))
+                    (5am:is (null (query :select :the :class mio-base :where (a 1))))
+                    (5am:is (= 2 (length (query :class mio-base :where (tag :old)))))
+                    (5am:is-false (slot-boundp c1 'tag))
+                    (check-lookup-finds-object p1)
+                    (check-lookup-finds-object p2)
+                    (check-lookup-finds-object c1)
+                    ;; 1. Unique collision rolls back all instances and indexes cleanly
+                    (let ((*test-mio-mode* :collide))
+                      (5am:signals non-unique-unique-keys
+                        (make-instances-obsolete 'mio-base)))
+                    (5am:is (eq p1 (query :select :the :class mio-base :where (a 101))))
+                    (5am:is (eq p2 (query :select :the :class mio-base :where (a 102))))
+                    (5am:is (eq c1 (query :select :the :class mio-base :where (a 103))))
+                    ;; 2. Mid-loop error on instance #2 upgrades remaining obsolete wrappers
+                    ;; without re-triggering the failing method and restores instance #1
+                    (let ((*test-mio-mode* :mid-loop-error))
+                      (setf seen 0
+                            uirc-calls 0)
+                      (5am:signals error
+                        (make-instances-obsolete 'mio-base))
+                      ;; Only #1 and #2 entered the method; #3 was upgraded under suppression
+                      (5am:is (= 2 uirc-calls))
+                      ;; Even while :mid-loop-error is still active, no instance remains obsolete
+                      (5am:is (= 101 (slot-value p1 'a)))
+                      (5am:is (= 102 (slot-value p2 'a)))
+                      (5am:is (= 103 (slot-value c1 'a))))
+                    ;; Subsequent reads, writes, slot-boundp, and queries must NOT re-trigger
+                    ;; update-instance-for-redefined-class on any of the rolled-back instances
+                    (let ((*test-mio-mode* :noop))
+                      (dolist (inst (list p1 p2 c1))
+                        (slot-boundp inst 'a)
+                        (slot-value inst 'a)
+                        (setf (slot-value inst 'tag) :rechecked)
+                        (slot-value inst 'tag))
+                      (5am:is (= 3 (length (query :class mio-base :where (tag :rechecked)))))
+                      (5am:is (= 2 uirc-calls))
+                      ;; And a subsequent explicit MIO still fires normally once per instance
+                      (make-instances-obsolete 'mio-base)
+                      (5am:is (= 5 uirc-calls)))
+                    (5am:is (eq p1 (query :select :the :class mio-base :where (a 101))))
+                    (5am:is (eq p2 (query :select :the :class mio-base :where (a 102))))
+                    (5am:is (eq c1 (query :select :the :class mio-base :where (a 103))))
+                    (check-lookup-finds-object p1)
+                    (check-lookup-finds-object p2)
+                    (check-lookup-finds-object c1))
+               (remove-method #'update-instance-for-redefined-class uirc-method))))
+      (remove-class-from-image 'mio-sub)
+      (remove-class-from-image 'mio-base))))
+
 (5am:test :slot-makunbound-using-class-updates-lookups
   (with-fixture-system (sb _)
     (let ((slotd (slot-by-name (class-of sb) 'pu-left))

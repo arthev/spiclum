@@ -45,22 +45,6 @@ Further, it defines some slots used by the object-store."))
                     (force slot-value)))))))
   instance)
 
-;;;; -1. Helpers
-
-(defun compute-slot-diff-against-slot->value-map (instance map)
-  "Returns list of slotds that differ between INSTANCE and MAP, by slot equality fns."
-  (remove-if
-   (lambda (slotd)
-     (let ((slot-name (c2mop:slot-definition-name slotd)))
-       (multiple-value-bind (value present-p)
-           (gethash slot-name map)
-         (multiple-value-bind (slot-value boundp)
-             (guarded-slot-value instance slot-name)
-           (or (not (or present-p boundp))
-               (and present-p boundp
-                    (funcall (equality slotd) value slot-value)))))))
-   (c2mop:class-slots (class-of instance))))
-
 ;;;; 0. Prevalencing actions specializing on prevalence-object
 
 (defmethod reinitialize-instance :around ((instance prevalence-object) &rest initargs &key &allow-other-keys)

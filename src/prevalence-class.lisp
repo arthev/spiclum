@@ -177,3 +177,38 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS rolls back the class redefinition."
                (key-args (name args) serialize :ensure-class-using-metaclass)
                (register-last-class-definition name args)
                class))))))
+
+(defmethod make-instances-obsolete :around ((class prevalence-class))
+  "Transactionally eagerly updates affected instances on standalone calls.
+
+Calls originating inside ENSURE-CLASS-USING-METACLASS run under
+WITH-IGNORED-PREVALENCE (*PREVALENCING-P* NIL) mid-%UPDATE-SLOTS and delegate
+straight to CALL-NEXT-METHOD; standalone user calls run against finalized slot
+layouts and persist resulting per-instance slot diffs as an expanded log
+transaction."
+  (if (not (and *prevalence-system* *prevalencing-p*))
+      (call-next-method)
+      (with-recursive-locks (reduce #'union
+                                    (mapcar #'all-prevalence-slot-locks-for
+                                            (all-subclasses class))
+                                    :initial-value nil)
+        (let* ((instances (find-all class))
+               (slot->value-maps (mapcar #'slot->value-map instances))
+               result)
+          (as-transaction
+              ((:do (prevalence-remove-instances instances)
+                :undo (prevalence-insert-instances instances))
+               (:do (setf result (with-ignored-prevalence (call-next-method)))
+                :undo (with-ignored-prevalence
+                        (let ((*suppress-redefined-instance-methods-p* t))
+                          (eagerly-update-instances instances)
+                          (mapc #'update-instance-for-slot->value-map
+                                instances slot->value-maps))))
+               (:do (with-ignored-prevalence
+                      (eagerly-update-instances instances))
+                :undo nil)
+               (:do (prevalence-insert-instances instances)
+                :undo (prevalence-remove-instances instances)))
+            (key-args (class instances slot->value-maps)
+                      serialize :make-instances-obsolete)
+            result)))))
