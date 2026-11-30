@@ -128,36 +128,40 @@ Thus, zero references to the object."
 (defmethod c2mop:ensure-class-using-metaclass
     ((metaclass prevalence-class) (class null) name &rest args &key)
   (prog1 (call-next-method)
-    (if (not *prevalence-system*)
-        (register-initial-class-definition name args)
-        (progn
-          (register-last-class-definition name args)
-          (key-args (name args) serialize :ensure-class-using-metaclass)))))
+    (unless (eq name 'prevalence-object)
+      (if (not *prevalence-system*)
+          (register-initial-class-definition name args)
+          (progn
+            (register-last-class-definition name args)
+            (key-args (name args) serialize :ensure-class-using-metaclass))))))
 
 (defmethod c2mop:ensure-class-using-metaclass
     ((metaclass prevalence-class) (class standard-class) name &rest args &key &allow-other-keys)
-  (if (not *prevalence-system*)
-      (prog1 (call-next-method)
-        (register-initial-class-definition name args))
-      (with-recursive-locks (all-prevalence-slot-locks-for class)
-        (let* ((instances (find-all class))
-               (slot->value-maps (mapcar #'slot->value-map instances))
-               (*instances-affected-by-redefinition* instances))
-          (as-transaction
-              ((:do (prevalence-remove-instances instances)
-                :undo (prevalence-insert-instances instances))
-               ;; CLASS (being non-nil) should be the return value of CALL-NEXT-METHOD
-               (:do (with-ignored-prevalence (call-next-method))
-                :undo (with-ignored-prevalence
-                        (apply #'call-next-method metaclass class
-                               (last-class-definition name))
-                        (mapc #'update-instance-for-slot->value-map
-                              instances slot->value-maps)))
-               (:do (prevalence-insert-instances instances)
-                :undo (prevalence-remove-instances instances)))
-            (key-args (name args) serialize :ensure-class-using-metaclass)
-            (register-last-class-definition name args)
-            class)))))
+  (cond ((eq name 'prevalence-object)
+         (call-next-method))
+        ((not *prevalence-system*)
+         (prog1 (call-next-method)
+           (register-initial-class-definition name args)))
+        (t
+         (with-recursive-locks (all-prevalence-slot-locks-for class)
+           (let* ((instances (find-all class))
+                  (slot->value-maps (mapcar #'slot->value-map instances))
+                  (*instances-affected-by-redefinition* instances))
+             (as-transaction
+                 ((:do (prevalence-remove-instances instances)
+                   :undo (prevalence-insert-instances instances))
+                  ;; CLASS (being non-nil) should be the return value of CALL-NEXT-METHOD
+                  (:do (with-ignored-prevalence (call-next-method))
+                   :undo (with-ignored-prevalence
+                           (apply #'call-next-method metaclass class
+                                  (last-class-definition name))
+                           (mapc #'update-instance-for-slot->value-map
+                                 instances slot->value-maps)))
+                  (:do (prevalence-insert-instances instances)
+                   :undo (prevalence-remove-instances instances)))
+               (key-args (name args) serialize :ensure-class-using-metaclass)
+               (register-last-class-definition name args)
+               class))))))
 
 (defmethod make-instances-obsolete ((class prevalence-class))
   "Eagerly updates instances of CLASS, so ENSURE-CLASS-USING-METACLASS can be transactional."
