@@ -85,50 +85,53 @@ bindings, create a unique temporary world directory and name, provide
 
 (5am:test :prevalent-can-inherit-from-standard
   (with-temp-world (directory name)
-    (5am:is (zerop (hash-table-count (class-definition-store *prevalence-system*))))
-    (eval '(defpclass some-prevalent-class (some-standard-class)
-             ((a
-               :initarg :a
-               :accessor a
-               :equality #'equal
-               :key :unique))))
-    (5am:is (equal '(some-prevalent-class)
-                   (hash-keys (class-definition-store *prevalence-system*))))
-    (eval '(defclass some-standard-class ()
-             ((some-slot
-               :accessor some-slot
-               :initarg :some-slot))))
-    (5am:is (null (set-exclusive-or
-                   '(some-prevalent-class some-standard-class)
-                   (hash-keys (class-definition-store *prevalence-system*)))))
-    (let ((obj (make-instance 'some-prevalent-class
-                              :a '(1 2 3)
-                              :some-slot 'ok)))
-      (5am:is (typep obj 'some-prevalent-class))
-      (5am:is (typep obj 'some-standard-class))
-      (5am:is (typep obj 'prevalence-object))
-      (5am:is (typep (class-of obj) 'prevalence-class))
-      (5am:is (= 1 (length (query :class some-prevalent-class))))
-      (5am:is (eq obj (car (query :class some-prevalent-class))))
-      (5am:is (null (query :class some-standard-class :strict t)))
-      (5am:is (eq obj (car (query :class some-prevalent-class
-                                  :where (a '(1 2 3))))))
-      ;; This isn't a slot lookup but rather a big filter across
-      ;; all instances of some-standard-class. Seems I implemented
-      ;; a very general search mechanism...
-      (5am:is (eq obj (car (query :class some-standard-class
-                                  :where (some-slot 'ok))))))
-    (remove-class-from-image 'some-prevalent-class)
-    (remove-class-from-image 'some-standard-class)
-    (setf *prevalence-system* nil)
-    (load-world :directory directory :name name)
-    (5am:is (null (set-exclusive-or
-                   '(some-prevalent-class some-standard-class)
-                   (hash-keys (class-definition-store *prevalence-system*)))))
-    (let ((objs (query :class some-standard-class)))
-      (5am:is (= 1 (length objs)))
-      (5am:is (equal '(1 2 3) (funcall 'a (car objs))))
-      (5am:is (equal 'ok (funcall 'some-slot (car objs)))))))
+    (unwind-protect
+         (progn
+           (5am:is (zerop (hash-table-count (class-definition-store *prevalence-system*))))
+           ;; Code-owned standard-class defined in normal top-down order:
+           ;; its own class definition is NOT persisted in class-definition-store,
+           ;; while the defpclass subclass and inherited slot values ARE persisted.
+           (eval '(defclass some-standard-class ()
+                    ((some-slot
+                      :accessor some-slot
+                      :initarg :some-slot))))
+           (5am:is (zerop (hash-table-count (class-definition-store *prevalence-system*))))
+           (eval '(defpclass some-prevalent-class (some-standard-class)
+                    ((a
+                      :initarg :a
+                      :accessor a
+                      :equality #'equal
+                      :key :unique))))
+           (5am:is (equal '(some-prevalent-class)
+                          (hash-keys (class-definition-store *prevalence-system*))))
+           (let ((obj (make-instance 'some-prevalent-class
+                                     :a '(1 2 3)
+                                     :some-slot 'ok)))
+             (5am:is (typep obj 'some-prevalent-class))
+             (5am:is (typep obj 'some-standard-class))
+             (5am:is (typep obj 'prevalence-object))
+             (5am:is (typep (class-of obj) 'prevalence-class))
+             (5am:is (= 1 (length (query :class some-prevalent-class))))
+             (5am:is (eq obj (car (query :class some-prevalent-class))))
+             (5am:is (null (query :class some-standard-class :strict t)))
+             (5am:is (eq obj (car (query :class some-prevalent-class
+                                         :where (a '(1 2 3))))))
+             ;; This isn't a slot lookup but rather a big filter across
+             ;; all instances of some-standard-class. Seems I implemented
+             ;; a very general search mechanism...
+             (5am:is (eq obj (car (query :class some-standard-class
+                                         :where (some-slot 'ok))))))
+           ;; Keep code-owned some-standard-class loaded, remove persistent subclass, and reload world
+           (remove-class-from-image 'some-prevalent-class)
+           (setf *prevalence-system* nil)
+           (load-world :directory directory :name name)
+           (5am:is (equal '(some-prevalent-class)
+                          (hash-keys (class-definition-store *prevalence-system*))))
+           (let ((objs (query :class some-standard-class)))
+             (5am:is (= 1 (length objs)))
+             (5am:is (equal '(1 2 3) (funcall 'a (car objs))))
+             (5am:is (equal 'ok (funcall 'some-slot (car objs))))))
+      (remove-class-from-image 'some-standard-class))))
 
 (5am:test :delete-object-persists-across-load-world
   (with-temp-world (directory name)

@@ -88,7 +88,7 @@ Specifying a class-allocated slot as a key is an error (i.e. a class-allocated s
 
 Prevalence-object defines two slots: mutating these is a violation.
 
-Non-prevalence-object mixins/superclasses (for prevalence-objects) aren't supported.
+`defpclass` classes may inherit from plain `standard-class` (`defclass`) superclasses/mixins (e.g. external library mixins): inherited slot values on `prevalence-object` instances are persisted and queryable, while the `standard-class` definitions themselves are treated as code-owned and must be loaded prior to `load-world`. Use `defpclass` for persistent domain superclasses whose class definitions should also be persisted. Custom non-`prevalence-class` metaclass mixins are not supported.
 
 The `prevalence-class` metaclass and the `prevalence-object` class are meant to work together. Having classes of metaclass `prevalence-class`, but which don't subclass `prevalence-object`, or vise versa, is undefined behaviour.
 

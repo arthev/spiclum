@@ -54,13 +54,10 @@ Prevalence-class's slot-specifiers accept :KEY and :EQUALITY args.
 
 (defmethod c2mop:validate-superclass ((class prevalence-class)
                                       (superclass standard-class))
-  "Just boilerplate declaring metaclass compatibility."
+  "Allow prevalence-classes to inherit from PREVALENCE-OBJECT and code-owned
+STANDARD-CLASS mixins (custom non-PREVALENCE-CLASS metaclasses are not
+validated)."
   t)
-
-;; NOTE: If we want to allow mixins, we might want the reverse
-;; VALIDATE-SUPERCLASS method too. Probably on a 'caveat emptor' basis.
-;; Might be rather odd behaviour, particularly if we have different metaclasses
-;; on the mixins. For simplicity, designing as if disallowed.
 
 ;;;; 1. Prevalencing actions specializing on prevalence-class
 
@@ -167,32 +164,3 @@ Thus, zero references to the object."
   (prog1 (call-next-method)
     ;; Force updates through accessing the slots of the affected instances.
     (mapc #'slot-values *instances-affected-by-redefinition*)))
-
-;;;; 2. Allow prevalence-classes to inherit from standard-classes
-
-(defmethod c2mop:ensure-class-using-metaclass
-    ((metaclass standard-class) class name &rest args)
-  (when (or (not *prevalence-system*)
-            ;; If it's a prevalence-class, we're already handling things
-            (eq 'prevalence-class (getf args :metaclass)))
-    (return-from c2mop:ensure-class-using-metaclass
-      (call-next-method)))
-  (if (remove-if-not (rfix #'typep 'prevalence-class) ; Any subclasses of CLASS that are prevalence-classes?
-                     (when class
-                       (all-subclasses class)))
-      (let* ((instances (remove-if-not (rfix #'typep 'prevalence-object)
-                                       (find-all class)))
-             (slot->value-maps (mapcar #'slot->value-map instances))
-             (*instances-affected-by-redefinition* instances))
-        (as-transaction
-            ( ;; CLASS (being non-nil) should be the return value of CALL-NEXT-METHOD
-             (:do (with-ignored-prevalence (call-next-method))
-              :undo (with-ignored-prevalence
-                      (apply #'call-next-method metaclass class
-                             (last-class-definition name))
-                      (mapc #'update-instance-for-slot->value-map
-                            instances slot->value-maps))))
-          (key-args (name args) serialize :ensure-class-using-metaclass)
-          (register-last-class-definition name args)
-          class))
-      (call-next-method)))
