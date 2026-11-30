@@ -80,7 +80,7 @@ Saving a world serializes both class definitions and instances. This is to ensur
 
 Since preserving referentiality in general would require analysing the whole world for each and every transaction, SPICLUM doesn't preserve general referentiality. (So e.g. two prevalence-objects that both hold references to a list will, when the world is reloaded, each refer to a distinct list with similar elements instead.) It *does* preserve referentiality between prevalence-objects themselves, though.
 
-If a subclass of prevalence-object takes other initargs than those that match its slot definitions, the application programmer must supply a custom serialization method for that class. (or lose out on the extra initargs.)
+Deserializing a `prevalence-object` (from either a world file or transaction log) allocates the instance via `allocate-instance` and restores its bound slots directly, rather than calling `make-instance`. Consequently, `:initform`s and `initialize-instance` / `shared-initialize` methods do *not* re-run when loading a world: unbound slots remain unbound even when their slot definitions carry `:initform`s, and extra non-slot initargs used only during initial construction need no custom serialization once their effect is reflected in slot state. Conversely, any non-slot side-effects attached to `initialize-instance` must be persisted or reconstructed separately by the application.
 
 A programmer calling make-instances-obsolete on a prevalence-class is undefined behaviour. (The calls that happen through defclass or ensure-class-using-metaclass are well-defined.)
 

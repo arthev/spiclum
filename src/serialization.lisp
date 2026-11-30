@@ -9,6 +9,11 @@
 (defvar *serialization-lock* (bt:make-lock "serialization-lock")
   "Lock to prevent multiple access to the transaction log.")
 
+(defmacro with-ignored-prevalence (&body body)
+  `(let ((*persisting-p* nil)
+         (*prevalencing-p* nil))
+     ,@body))
+
 ;;;; 0. Utilities
 
 ;;; Some lazy ones to handle lookups when recreating the world
@@ -83,22 +88,30 @@
 
 ;;; Miscellaneous
 
-(defun instance->make-instance-form (instance)
-  (let (initargs value-maps)
-    (do-bound-slots (slotd instance :name slot-name :value slot-value)
-      (let ((serialized-slot-value (serialize-object slot-value)))
-        (prependf value-maps `(',slot-name ,serialized-slot-value))
-        (lwhen (initarg (car (c2mop:slot-definition-initargs slotd)))
-          (prependf initargs `(,initarg ,serialized-slot-value)))))
-    `(instancify
-      (list ',(class-name (class-of instance)) ,@initargs)
-      ,@value-maps)))
+(defun register-persistent-instance (instance)
+  (with-recursive-locks (all-prevalence-slot-locks-for instance)
+    (as-transaction
+        ((:do (prevalence-insert-instance instance)
+          :undo (prevalence-remove-instance instance)))
+      (key-args (instance) serialize :make-instance)
+      instance)))
 
-(defun instancify (instance-args &rest pairs)
+(defun instance->make-instance-form (instance)
+  (let (value-maps)
+    (do-bound-slots (slotd instance :name slot-name :value slot-value)
+      (prependf value-maps `(',slot-name ,(serialize-object slot-value))))
+    `(instancify ',(class-name (class-of instance)) ,@value-maps)))
+
+(defun instancify (class-name &rest pairs)
   (assert (evenp (length pairs)))
-  (prog1-let (instance (apply #'make-instance instance-args))
-    (loop for (slot-name value) on pairs by #'cddr
-          do (setf (slot-value instance slot-name) value))))
+  (let ((class (find-class class-name)))
+    (unless (c2mop:class-finalized-p class)
+      (c2mop:finalize-inheritance class))
+    (let ((instance (allocate-instance class)))
+      (with-ignored-prevalence
+        (loop for (slot-name value) on pairs by #'cddr
+              do (setf (slot-value instance slot-name) value)))
+      (register-persistent-instance instance))))
 
 (defun hashify (hash-args &rest pairs)
   (assert (evenp (length pairs)))

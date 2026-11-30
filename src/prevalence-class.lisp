@@ -10,13 +10,6 @@ Prevalence-class's slot-specifiers accept :KEY and :EQUALITY args.
 
 :EQUALITY must be one of the hash-table test functions."))
 
-;;;; -1. Helpers
-
-(defmacro with-ignored-prevalence (&body body)
-  `(let ((*persisting-p* nil)
-         (*prevalencing-p* nil))
-     ,@body))
-
 ;;;; 0. Boilerplate
 
 (defmethod c2mop:direct-slot-definition-class ((class prevalence-class)
@@ -115,13 +108,8 @@ Must atomatically update indexes and persist as appropriate."
 If the transaction fails, remove it and return an error.
 Thus, zero references to the object."
   (declare (ignorable class initargs))
-  (let ((instance (with-ignored-prevalence (call-next-method))))
-    (with-recursive-locks (all-prevalence-slot-locks-for instance)
-      (as-transaction
-          ((:do (prevalence-insert-instance instance)
-            :undo (prevalence-remove-instance instance)))
-        (key-args (instance) serialize :make-instance)
-        instance))))
+  (register-persistent-instance
+   (with-ignored-prevalence (call-next-method))))
 
 (defvar *instances-affected-by-redefinition* nil)
 

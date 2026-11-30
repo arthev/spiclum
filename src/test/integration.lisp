@@ -247,3 +247,58 @@ bindings, create a unique temporary world directory and name, provide
                                            (and (listp k) (some #'thunkp k))))
                                      (hash-keys store))))))
         (remove-method #'reinitialize-instance reinit-method)))))
+
+(defvar *test-alloc-calls* 0)
+(defvar *test-alloc-init-calls* 0)
+
+(5am:test :deserialization-uses-allocate-instance
+  (with-temp-world (directory name)
+    (let ((*test-alloc-calls* 0)
+          (*test-alloc-init-calls* 0))
+      (eval '(defpclass alloc-node ()
+               ((id :initarg :id :accessor alloc-id :key :unique :equality #'equal)
+                (optional :initarg :optional :initform :default-value :accessor alloc-optional)
+                (peer :initarg :peer :initform nil :accessor alloc-peer))))
+      (let ((init-method
+              (eval '(defmethod initialize-instance :after ((n alloc-node) &key)
+                       (incf *test-alloc-init-calls*)
+                       (when (alloc-peer n)
+                         (assert (stringp (alloc-id (alloc-peer n)))))))))
+        (unwind-protect
+             (let* ((n1 (make-instance 'alloc-node :id "n1"))
+                    (n2 (make-instance 'alloc-node :id "n2" :peer n1))
+                    (alloc-method
+                      (eval '(defmethod allocate-instance :after
+                                 ((class (eql (find-class 'alloc-node))) &key)
+                               (incf *test-alloc-calls*)))))
+               (unwind-protect
+                    (progn
+                      (setf (slot-value n1 'peer) n2)
+                      (slot-makunbound n1 'optional)
+                      (5am:is (= 0 *test-alloc-calls*))
+                      (5am:is (= 2 *test-alloc-init-calls*))
+                      (5am:is-false (slot-boundp n1 'optional))
+                      ;; 1. Reload from transaction log alone
+                      (load-world :directory directory :name name)
+                      (let ((ln1 (query :select :the :class alloc-node :where (id "n1")))
+                            (ln2 (query :select :the :class alloc-node :where (id "n2"))))
+                        (5am:is (= 2 *test-alloc-calls*))
+                        (5am:is (= 2 *test-alloc-init-calls*))
+                        (5am:is-false (slot-boundp ln1 'optional))
+                        (5am:is (eq :default-value (funcall 'alloc-optional ln2)))
+                        (5am:is (eq ln2 (funcall 'alloc-peer ln1)))
+                        (5am:is (eq ln1 (funcall 'alloc-peer ln2))))
+                      ;; 2. Snapshot to .world (introducing THUNKs) and reload
+                      (sleep 1)
+                      (save-world)
+                      (load-world :directory directory :name name)
+                      (let ((wn1 (query :select :the :class alloc-node :where (id "n1")))
+                            (wn2 (query :select :the :class alloc-node :where (id "n2"))))
+                        (5am:is (= 4 *test-alloc-calls*))
+                        (5am:is (= 2 *test-alloc-init-calls*))
+                        (5am:is-false (slot-boundp wn1 'optional))
+                        (5am:is (eq :default-value (funcall 'alloc-optional wn2)))
+                        (5am:is (eq wn2 (funcall 'alloc-peer wn1)))
+                        (5am:is (eq wn1 (funcall 'alloc-peer wn2)))))
+                 (remove-method #'allocate-instance alloc-method)))
+          (remove-method #'initialize-instance init-method))))))
