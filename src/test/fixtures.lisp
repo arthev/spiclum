@@ -121,11 +121,47 @@
 
 ;;;; Helpers
 
+(defun make-unique-test-world-spec ()
+  (let* ((unique-name (format nil "spiclum-test-~D-~A"
+                              (get-universal-time)
+                              (gensym)))
+         (directory (uiop:ensure-directory-pathname
+                     (merge-pathnames (make-pathname :directory `(:relative ,unique-name))
+                                      (uiop:temporary-directory)))))
+    (ensure-directories-exist directory)
+    (values directory unique-name)))
+
+(defun remove-class-from-image (class-or-name)
+  "Detach CLASS-OR-NAME from its direct superclasses, unbind its class name,
+and fmakunbound any accessor generic functions left with no remaining methods."
+  (let ((class (if (symbolp class-or-name)
+                   (find-class class-or-name nil)
+                   class-or-name)))
+    (when class
+      (dolist (dslot (c2mop:class-direct-slots class))
+        (dolist (fn-name (append (c2mop:slot-definition-readers dslot)
+                                 (c2mop:slot-definition-writers dslot)))
+          (when (fboundp fn-name)
+            (let ((gf (fdefinition fn-name)))
+              (when (typep gf 'generic-function)
+                (dolist (method (copy-list (c2mop:generic-function-methods gf)))
+                  (when (member class (c2mop:method-specializers method) :test #'eq)
+                    (remove-method gf method)))
+                (when (null (c2mop:generic-function-methods gf))
+                  (fmakunbound fn-name)))))))
+      (dolist (super (copy-list (c2mop:class-direct-superclasses class)))
+        (c2mop:remove-direct-subclass super class))
+      (lwhen (name (class-name class))
+        (when (eq class (find-class name nil))
+          (setf (find-class name) nil))))))
+
 (defun test-prevalence-system ()
-  (make-instance
-   'prevalence-system
-   :storage-path (merge-pathnames (make-pathname :name "spiclum-test")
-                                  (user-homedir-pathname))))
+  (multiple-value-bind (directory name)
+      (make-unique-test-world-spec)
+    (make-instance
+     'prevalence-system
+     :storage-path (merge-pathnames (make-pathname :name name)
+                                    directory))))
 
 
 (defun check-lookup-finds-object-slotd-value-p (obj slotd value)
