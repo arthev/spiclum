@@ -267,10 +267,13 @@ used to seed CLASS-DEFINITION-STORE on new PREVALENCE-SYSTEM instances.")
       (:unique
        (unique-removal (find-slot-defining-class class slotd)))
       (:index
-       (let ((slot-defining-class (find-slot-defining-class class slotd)))
-         (if (find object (prevalence-lookup-class-slot slot-defining-class slotd value))
-             (setf (prevalence-lookup-class-slot slot-defining-class slotd value)
-                   (remove object (prevalence-lookup-class-slot slot-defining-class slotd value)))
+       (let* ((slot-defining-class (find-slot-defining-class class slotd))
+              (entries (prevalence-lookup-class-slot slot-defining-class slotd value)))
+         (if (find object entries)
+             (lif (remaining (remove object entries))
+                  (setf (prevalence-lookup-class-slot slot-defining-class slotd value)
+                        remaining)
+                  (clear-prevalence-lookup-class-slot slot-defining-class slotd value))
              (error 'removing-nonexistant-entry
                     :breach-class slot-defining-class :breach-slots slotd
                     :breach-values value               :breach-object object)))))))

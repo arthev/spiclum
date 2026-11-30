@@ -68,7 +68,10 @@
       (5am:is-false (member sb2
                             (prevalence-lookup-class-slot
                              bottom (slot-by-name bottom 'i-bottom) 5))
-                    "sb2 remains under 5 after (setf (i-bottom sb2) 6)"))))
+                    "sb2 remains under 5 after (setf (i-bottom sb2) 6)")
+      (5am:is (equal '(6)
+                     (hash-keys (prevalence-lookup-store 'bottom 'i-bottom)))
+              "emptied :index key 5 was not removed from lookup store"))))
 
 (5am:test :setfing-class-unique-keyable-slot-updates-lookups-as-expected
   (with-fixture-system (sb1 _)
