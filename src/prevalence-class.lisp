@@ -111,7 +111,25 @@ Thus, zero references to the object."
   (register-persistent-instance
    (with-ignored-prevalence (call-next-method))))
 
-(defvar *instances-affected-by-redefinition* nil)
+(defvar *suppress-redefined-instance-methods-p* nil
+  "When true during transaction rollback, UPDATE-INSTANCE-FOR-REDEFINED-CLASS
+skips CALL-NEXT-METHOD so obsolete wrappers upgrade without re-running failing
+initforms or user migration methods.")
+
+(defun eagerly-update-instances (instances)
+  "Force CLOS obsolete-instance conversion on INSTANCES after class redefinition.
+
+Note: MAKE-INSTANCES-OBSOLETE only initiates obsoletion and is called by PCL
+mid-%UPDATE-SLOTS *before* the new CLASS-SLOTS/wrapper layout is installed on
+CLASS or propagated to subclasses. Eagerly touching slots must therefore happen
+after ENSURE-CLASS-USING-CLASS (REINITIALIZE-INSTANCE on the class metaobject)
+returns, and in its own AS-TRANSACTION step so a failing :initform or
+UPDATE-INSTANCE-FOR-REDEFINED-CLASS rolls back the class redefinition."
+  (dolist (instance instances)
+    (let ((class (class-of instance)))
+      (unless (c2mop:class-finalized-p class)
+        (c2mop:finalize-inheritance class)))
+    (slot-values instance)))
 
 (defmethod c2mop:ensure-class-using-metaclass
     ((metaclass prevalence-class) (class null) name &rest args &key)
@@ -131,28 +149,31 @@ Thus, zero references to the object."
          (prog1 (call-next-method)
            (register-initial-class-definition name args)))
         (t
-         (with-recursive-locks (all-prevalence-slot-locks-for class)
+         (with-recursive-locks (reduce #'union
+                                       (mapcar #'all-prevalence-slot-locks-for
+                                               (all-subclasses class))
+                                       :initial-value nil)
            (let* ((instances (find-all class))
-                  (slot->value-maps (mapcar #'slot->value-map instances))
-                  (*instances-affected-by-redefinition* instances))
+                  (slot->value-maps (mapcar #'slot->value-map instances)))
              (as-transaction
                  ((:do (prevalence-remove-instances instances)
                    :undo (prevalence-insert-instances instances))
                   ;; CLASS (being non-nil) should be the return value of CALL-NEXT-METHOD
                   (:do (with-ignored-prevalence (call-next-method))
                    :undo (with-ignored-prevalence
-                           (apply #'call-next-method metaclass class
-                                  (last-class-definition name))
-                           (mapc #'update-instance-for-slot->value-map
-                                 instances slot->value-maps)))
+                           (let ((*suppress-redefined-instance-methods-p* t))
+                             (apply #'call-next-method metaclass class
+                                    (last-class-definition name))
+                             (eagerly-update-instances instances)
+                             (mapc #'update-instance-for-slot->value-map
+                                   instances slot->value-maps))))
+                  ;; Force obsolete-instance conversion only after CALL-NEXT-METHOD
+                  ;; has finished installing the new slot layouts on CLASS and subclasses.
+                  (:do (with-ignored-prevalence
+                         (eagerly-update-instances instances))
+                   :undo nil)
                   (:do (prevalence-insert-instances instances)
                    :undo (prevalence-remove-instances instances)))
                (key-args (name args) serialize :ensure-class-using-metaclass)
                (register-last-class-definition name args)
                class))))))
-
-(defmethod make-instances-obsolete ((class prevalence-class))
-  "Eagerly updates instances of CLASS, so ENSURE-CLASS-USING-METACLASS can be transactional."
-  (prog1 (call-next-method)
-    ;; Force updates through accessing the slots of the affected instances.
-    (mapc #'slot-values *instances-affected-by-redefinition*)))

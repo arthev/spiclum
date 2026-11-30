@@ -239,6 +239,7 @@
               ((b :initarg :b :key :unique :equality #'equalp)
                (c :initarg :c :key :class-unique :equality #'equalp)
                (oof :initarg :oof :key :index :equality #'equalp))))
+      (5am:is-false (slot-boundp instance 'oof))
       (check-lookup-finds-object instance)
       (5am:is (null (prevalence-lookup-class-slot
                      class a-slot :a))))))
@@ -329,6 +330,49 @@
               ((a :initarg :a :key :unique :equality #'equalp))))
       (check-lookup-finds-object i1)
       (check-lookup-finds-object i2))))
+
+(5am:test :class-redefinition-adds-slots-to-live-instances
+  (let ((*prevalence-system* (test-prevalence-system)))
+    (ignore-errors (setf (find-class 'a-class) nil))
+    (ignore-errors (setf (find-class 'b-class) nil))
+    (eval '(defpclass a-class ()
+            ((a :initarg :a :key :unique :equality #'equal))))
+    (eval '(defpclass b-class (a-class)
+            ((b :initarg :b :key :unique :equality #'equal))))
+    (let ((p1 (make-instance 'a-class :a "p1"))
+          (c1 (make-instance 'b-class :a "c1" :b "sub1")))
+      ;; Adding a new indexed slot with :initform updates both direct and subclass instances
+      (eval '(defpclass a-class ()
+              ((a :initarg :a :key :unique :equality #'equal)
+               (added :initarg :added :initform :default-tag :key :index :equality #'eq))))
+      (5am:is (eq :default-tag (slot-value p1 'added)))
+      (5am:is (eq :default-tag (slot-value c1 'added)))
+      (5am:is (= 2 (length (query :class a-class :where (added :default-tag)))))
+      (check-lookup-finds-object p1)
+      (check-lookup-finds-object c1)
+      ;; Adding a colliding :unique slot rolls back class layout, slots, and indexes cleanly
+      (5am:signals non-unique-unique-keys
+        (eval '(defpclass a-class ()
+                ((a :initarg :a :key :unique :equality #'equal)
+                 (added :initarg :added :initform :default-tag :key :index :equality #'eq)
+                 (bad-unique :initform :same :key :unique :equality #'eq)))))
+      (5am:is-false (slot-by-name (find-class 'a-class) 'bad-unique))
+      (5am:is-false (slot-by-name (find-class 'b-class) 'bad-unique))
+      (5am:is (eq :default-tag (slot-value p1 'added)))
+      (5am:is (eq :default-tag (slot-value c1 'added)))
+      (5am:is (= 2 (length (query :class a-class :where (added :default-tag)))))
+      (check-lookup-finds-object p1)
+      (check-lookup-finds-object c1)
+      ;; An error during :initform evaluation on eager update also rolls back the class
+      (5am:signals error
+        (eval '(defpclass a-class ()
+                ((a :initarg :a :key :unique :equality #'equal)
+                 (added :initarg :added :initform :default-tag :key :index :equality #'eq)
+                 (bad-init :initform (error "initform boom"))))))
+      (5am:is-false (slot-by-name (find-class 'a-class) 'bad-init))
+      (5am:is-false (slot-by-name (find-class 'b-class) 'bad-init))
+      (check-lookup-finds-object p1)
+      (check-lookup-finds-object c1))))
 
 (5am:test :slot-makunbound-using-class-updates-lookups
   (with-fixture-system (sb _)

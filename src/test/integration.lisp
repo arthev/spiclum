@@ -302,3 +302,19 @@ bindings, create a unique temporary world directory and name, provide
                         (5am:is (eq wn1 (funcall 'alloc-peer wn2)))))
                  (remove-method #'allocate-instance alloc-method)))
           (remove-method #'initialize-instance init-method))))))
+
+(5am:test :class-redefinition-persists-added-slots
+  (with-temp-world (directory name)
+    (eval '(defpclass evolving-item ()
+             ((id :initarg :id :accessor evolving-id :key :unique :equality #'equal))))
+    (make-instance 'evolving-item :id "item-1")
+    (eval '(defpclass evolving-item ()
+             ((id :initarg :id :accessor evolving-id :key :unique :equality #'equal)
+              (status :initarg :status :initform :migrated :accessor evolving-status
+                      :key :index :equality #'eq))))
+    ;; Replay from transaction log (instance created first, then class redefined)
+    (load-world :directory directory :name name)
+    (let ((reloaded (query :select :the :class evolving-item :where (id "item-1"))))
+      (5am:is (eq :migrated (funcall 'evolving-status reloaded)))
+      (5am:is (equal (list reloaded)
+                     (query :class evolving-item :where (status :migrated)))))))

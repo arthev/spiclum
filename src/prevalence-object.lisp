@@ -113,3 +113,9 @@ Further, it defines some slots used by the object-store."))
 (defmethod update-instance-for-different-class :after (previous (current prevalence-object) &rest initargs)
   (declare (ignore initargs))
   (setf (reverse-class-lookup current) (class-of current)))
+
+(defmethod update-instance-for-redefined-class :around
+    ((instance prevalence-object) added-slots discarded-slots plist &rest initargs)
+  (declare (ignore added-slots discarded-slots plist initargs))
+  (unless *suppress-redefined-instance-methods-p*
+    (call-next-method)))

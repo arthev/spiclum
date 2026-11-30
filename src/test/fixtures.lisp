@@ -176,9 +176,7 @@ and fmakunbound any accessor generic functions left with no remaining methods."
                          using-class slotd value)))))
 
 (defun check-lookup-finds-object (obj)
-  (dolist (slotd (remove-if #'null (c2mop:class-slots (class-of obj))
-                            :key #'key))
-    (let* ((slot-name (c2mop:slot-definition-name slotd))
-           (slot-value (slot-value obj slot-name)))
+  (do-bound-slots (slotd obj :value slot-value)
+    (when (key slotd)
       (5am:is-true (check-lookup-finds-object-slotd-value-p obj slotd slot-value)
                    "Can't find ~S for ~S ~S~%" obj slotd slot-value))))
