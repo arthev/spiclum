@@ -167,9 +167,9 @@ If there's a non-local exit during the execution of multi-setf, each individual 
 
 As multi-setf, except like psetf.
 
-###### function: call-query (&key select class strict where)
+###### function: call-query (&key (select :all) class (strict nil) where)
 
-Functional seam for the `query` macro. Made available in case someone wants to e.g. construe query filters programmatically. (Compared with `query`: Supply the class object instead of the class name, and supply a cons structure that matches the description of `where`.)
+Functional seam for the `query` macro. Made available in case someone wants to e.g. construe query filters programmatically. (Compared with `query`: `class` may be either a class object or a symbol naming a class, and supply a cons structure that matches the description of `where`.)
 
 ###### macro: query (&key (select :all) class (strict nil) where)
 

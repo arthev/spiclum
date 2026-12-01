@@ -12,7 +12,8 @@
 ;; available as (weirdo) slot-names.
 
 (defun compound-form-p (form)
-  (member (car form) '(:and :or :not)))
+  (and (consp form)
+       (member (car form) '(:and :or :not))))
 
 (defun and-form-p (form)
   (eq :and (car form)))
@@ -48,6 +49,11 @@
                   (not (functionp comp-value)))
           collect (list slotd comp-value)))
 
+(defun instance-matches-class-p (instance class strict)
+  (if strict
+      (eq (class-of instance) class)
+      (typep instance class)))
+
 (defun smallest-initial-set (class strict filters)
   (let ((best nil)
         (score nil))
@@ -58,11 +64,8 @@
                              (find-slot-defining-class class slotd)
                              slotd
                              comp-value))
-          for filtered-set = (if strict
-                                 (remove-if (complement (rfix #'eq class))
-                                            set
-                                            :key #'class-of)
-                                 set)
+          for filtered-set = (remove-if-not (rfix #'instance-matches-class-p class strict)
+                                            set)
           for length = (length filtered-set)
           when (or (null score)
                    (< length score))
@@ -101,26 +104,50 @@
                     (satisfies-simple-filter-p instance form class)))))
     (%satisfies-filter-p where)))
 
-(defun call-query (&key select class strict where)
-  (let ((initial-set (compute-initial-set select class strict where))
-        (satisfies-p (rfix #'satisfies-filter-p where class)))
-    (if (eq :all select)
-        (remove-if (complement satisfies-p) initial-set)
-        (find-if satisfies-p initial-set))))
+(defun proper-list-p (x)
+  (or (null x)
+      (and (consp x)
+           (proper-list-p (cdr x)))))
 
 (defun well-formed-query-where-p (form &key recursive-p)
   (cond ((and (not recursive-p)
               (null form))
          t)
+        ((not (and (consp form) (proper-list-p form)))
+         nil)
         ((compound-form-p form)
-         (and (if (not-form-p form)
-                  (= 1 (length (compound-form-children form)))
-                  t)
-              (every (rfix #'well-formed-query-where-p :recursive-p t)
-                     (compound-form-children form))))
+         (let ((children (compound-form-children form)))
+           (and (if (not-form-p form)
+                    (singlep children)
+                    (consp children))
+                (every (rfix #'well-formed-query-where-p :recursive-p t)
+                       children))))
         ((and (= 2 (length form))
+              (car form)
               (symbolp (car form)))
          t)))
+
+(defun query-slots-exist-p (where class)
+  (cond ((null where)
+         t)
+        ((compound-form-p where)
+         (every (rfix #'query-slots-exist-p class)
+                (compound-form-children where)))
+        (t
+         (slot-by-name class (car where)))))
+
+(defun call-query (&key (select :all) class (strict nil) where)
+  (let ((class (if (and class (symbolp class))
+                   (find-class class)
+                   class)))
+    (check-type class class)
+    (assert (well-formed-query-where-p where))
+    (assert (query-slots-exist-p where class))
+    (let ((initial-set (compute-initial-set select class strict where))
+          (satisfies-p (rfix #'satisfies-filter-p where class)))
+      (ecase select
+        (:all (remove-if-not satisfies-p initial-set))
+        (:the (find-if satisfies-p initial-set))))))
 
 (defun canonicalize-query-where (form)
   (cond ((null form)
