@@ -34,12 +34,20 @@
 (defmethod initialize-instance :before ((slot keyable-slot) &key key allocation &allow-other-keys)
   "Sanity checks KEY.
 
-This single :before method on INITIALIZE-INSTANCE is presumed sufficient,
-since since http://mop.lisp.se/www.alu.org/mop/dictionary.html says
-portable programs must not define methods on shared-initialize or
-reinitialize-instance for slot definition metaobjects."
+Methods on INITIALIZE-INSTANCE suffice here because AMOP specifies that
+portable programs must not define methods on SHARED-INITIALIZE or
+REINITIALIZE-INSTANCE for slot definition metaobjects."
   (check-type key keyable-slot-key)
   (assert (not (and (eq :class allocation) key))))
+
+(defmethod initialize-instance :around ((slot keyable-effective-slot)
+                                        &rest initargs
+                                        &key (type t) &allow-other-keys)
+  (if (member type '(t thunk))
+      (call-next-method)
+      (apply #'call-next-method slot
+             :type `(or ,type thunk)
+             (remove-properties '(:type) initargs))))
 
 ;; 1. To enable a persistent object to also inherit from non-persistent ones...
 

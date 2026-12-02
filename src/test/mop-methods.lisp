@@ -475,3 +475,110 @@
       (5am:is-true (check-lookup-finds-object-slotd-value-p sb slotd value))
       (slot-makunbound sb 'pu-left)
       (5am:is-false (check-lookup-finds-object-slotd-value-p sb slotd value)))))
+
+(deftype test-nullable (tp)
+  `(or null ,tp))
+
+(5am:test :typed-slot-effective-type-tolerates-thunks-and-preserves-checks
+  (let ((*prevalence-system* (test-prevalence-system))
+        (*initial-class-definitions* (make-hash-table)))
+    (dolist (cls '(typed-child typed-parent typed-holder typed-forward typed-std-mixin))
+      (remove-class-from-image cls))
+    (unwind-protect
+         (progn
+           (funcall
+            (compile nil
+                     '(lambda ()
+                        (locally (declare (optimize (safety 3)))
+                          (defclass typed-std-mixin ()
+                            ((mixin-ref :initarg :mixin-ref :initform nil
+                                        :accessor holder-mixin-ref
+                                        :type (or null typed-forward))))
+                          (defpclass typed-parent ()
+                            ((label :initarg :label :accessor parent-label :type string)))
+                          (defpclass typed-child (typed-parent) ())
+                          (defpclass typed-holder (typed-std-mixin)
+                            ((untyped :initarg :untyped :initform nil :accessor holder-untyped)
+                             (direct-ref :initarg :direct-ref :accessor holder-direct-ref
+                                         :type typed-parent)
+                             (nullable-ref :initarg :nullable-ref :initform nil
+                                           :accessor holder-nullable-ref
+                                           :type (or null typed-parent))
+                             (deftype-ref :initarg :deftype-ref :initform nil
+                                          :accessor holder-deftype-ref
+                                          :type (test-nullable typed-forward))
+                             (non-null-sym :initarg :non-null-sym :initform :ok
+                                           :accessor holder-non-null-sym
+                                           :type (and symbol (not null)))))
+                          (defpclass typed-sub-holder (typed-holder)
+                            ((direct-ref :initarg :direct-ref :accessor holder-direct-ref
+                                         :type typed-child)))
+                          (defpclass typed-forward ()
+                            ((back :initarg :back :initform nil :accessor forward-back
+                                   :type (or null typed-holder))))))))
+           (let* ((holder-cls (find-class 'typed-holder))
+                  (sub-cls (find-class 'typed-sub-holder))
+                  (untyped-eslot (slot-by-name holder-cls 'untyped))
+                  (direct-dslot (find 'direct-ref (c2mop:class-direct-slots holder-cls)
+                                      :key #'c2mop:slot-definition-name))
+                  (direct-eslot (slot-by-name holder-cls 'direct-ref))
+                  (nullable-eslot (slot-by-name holder-cls 'nullable-ref))
+                  (mixin-eslot (slot-by-name holder-cls 'mixin-ref))
+                  (deftype-eslot (slot-by-name holder-cls 'deftype-ref))
+                  (non-null-eslot (slot-by-name holder-cls 'non-null-sym))
+                  (narrowed-eslot (slot-by-name sub-cls 'direct-ref)))
+             ;; Untyped slots stay T; direct slot definitions & stored class defs stay unpolluted
+             (5am:is (eq t (c2mop:slot-definition-type untyped-eslot)))
+             (5am:is (eq 'typed-parent (c2mop:slot-definition-type direct-dslot)))
+             (destructuring-bind (_ &key direct-slots &allow-other-keys)
+                 (gethash 'typed-holder (class-definition-store *prevalence-system*))
+               (declare (ignore _))
+               (let ((stored-spec (find 'nullable-ref direct-slots :key (rfix #'getf :name))))
+                 (5am:is (equal '(or null typed-parent) (getf stored-spec :type)))))
+             ;; Effective slot types wrap uniformly as (OR <type> THUNK)
+             (5am:is (equal '(or typed-parent thunk) (c2mop:slot-definition-type direct-eslot)))
+             (5am:is (equal '(or (or null typed-parent) thunk)
+                            (c2mop:slot-definition-type nullable-eslot)))
+             (5am:is (equal '(or (or null typed-forward) thunk)
+                            (c2mop:slot-definition-type mixin-eslot)))
+             (5am:is (equal '(or (test-nullable typed-forward) thunk)
+                            (c2mop:slot-definition-type deftype-eslot)))
+             (let* ((p (make-instance (find-class 'typed-parent) :label "p"))
+                    (c (make-instance (find-class 'typed-child) :label "c"))
+                    (f (make-instance (find-class 'typed-forward)))
+                    (th (make-instance 'thunk :value (constantly c)))
+                    (h (make-instance (find-class 'typed-holder) :direct-ref p))
+                    (sh (make-instance (find-class 'typed-sub-holder) :direct-ref c)))
+               ;; Portable typep checks on effective slot types
+               (5am:is-true (typep th (c2mop:slot-definition-type direct-eslot)))
+               (5am:is-true (typep th (c2mop:slot-definition-type narrowed-eslot)))
+               (5am:is-false (typep p (c2mop:slot-definition-type narrowed-eslot)))
+               (5am:is-true (typep c (c2mop:slot-definition-type narrowed-eslot)))
+               (5am:is-true (typep th (c2mop:slot-definition-type non-null-eslot)))
+               (5am:is-false (typep nil (c2mop:slot-definition-type non-null-eslot)))
+               ;; Runtime SBCL slot writes accept THUNKs during deserialization and reject bad values
+               (with-ignored-prevalence
+                 (setf (slot-value h 'direct-ref) th
+                       (slot-value h 'nullable-ref) th
+                       (slot-value h 'mixin-ref) th
+                       (slot-value h 'deftype-ref) th
+                       (slot-value h 'non-null-sym) th
+                       (slot-value sh 'direct-ref) th)
+                 (setf (slot-value h 'direct-ref) p
+                       (slot-value h 'nullable-ref) nil
+                       (slot-value h 'mixin-ref) f
+                       (slot-value h 'deftype-ref) f
+                       (slot-value h 'non-null-sym) :restored
+                       (slot-value sh 'direct-ref) c))
+               (5am:signals type-error
+                 (make-instance (find-class 'typed-parent) :label 123))
+               (5am:signals type-error
+                 (make-instance (find-class 'typed-sub-holder) :direct-ref p))
+               (5am:signals type-error
+                 (setf (slot-value h 'direct-ref) "not-a-parent"))
+               (5am:signals type-error
+                 (setf (slot-value h 'mixin-ref) p))
+               (5am:signals type-error
+                 (setf (slot-value h 'non-null-sym) nil)))))
+      (dolist (cls '(typed-sub-holder typed-holder typed-forward typed-child typed-parent typed-std-mixin))
+        (remove-class-from-image cls)))))
