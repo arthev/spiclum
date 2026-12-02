@@ -40,6 +40,15 @@ REINITIALIZE-INSTANCE for slot definition metaobjects."
   (check-type key keyable-slot-key)
   (assert (not (and (eq :class allocation) key))))
 
+(defun strip-thunk-type (type)
+  "If TYPE is a (OR <type> THUNK) wrapper added by KEYABLE-EFFECTIVE-SLOT,
+return the underlying <type>; otherwise return TYPE unchanged."
+  (if (and (consp type)
+           (eq (car type) 'or)
+           (equal (cddr type) '(thunk)))
+      (second type)
+      type))
+
 (defmethod initialize-instance :around ((slot keyable-effective-slot)
                                         &rest initargs
                                         &key (type t) &allow-other-keys)

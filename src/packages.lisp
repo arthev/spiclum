@@ -25,6 +25,7 @@
            :acceptable-persistent-slot-value-type-p
            :force
            :serialize-object
+           :strip-thunk-type
            ))
 
 ;; Note that language-utils interns and exports
