@@ -11,7 +11,11 @@
 
 ;;;; Class Hierarchy for Testing
 
-(let ((*prevalence-system* nil))
+(defvar *fixture-class-definitions* (make-hash-table)
+  "Isolated initial class definitions for SPICLUM unit-test fixtures.")
+
+(let ((*prevalence-system* nil)
+      (*initial-class-definitions* *fixture-class-definitions*))
   (defpclass top ()
     ((pu-top
       :initarg :pu-top
@@ -159,10 +163,11 @@ and fmakunbound any accessor generic functions left with no remaining methods."
 (defun test-prevalence-system ()
   (multiple-value-bind (directory name)
       (make-unique-test-world-spec)
-    (make-instance
-     'prevalence-system
-     :storage-path (merge-pathnames (make-pathname :name name)
-                                    directory))))
+    (let ((*initial-class-definitions* *fixture-class-definitions*))
+      (make-instance
+       'prevalence-system
+       :storage-path (merge-pathnames (make-pathname :name name)
+                                      directory)))))
 
 
 (defun check-lookup-finds-object-slotd-value-p (obj slotd value)
