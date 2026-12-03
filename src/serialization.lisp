@@ -6,6 +6,9 @@
 (defvar *saving-world-p* nil
   "Whether we're in the process of saving the world.")
 
+(defvar *loading-world-p* nil
+  "Whether we're in the process of loading a world snapshot (prior to FORCE-ALL-THUNKS).")
+
 (defvar *serialization-lock* (bt:make-lock "serialization-lock")
   "Lock to prevent multiple access to the transaction log.")
 
@@ -102,6 +105,23 @@
       (prependf value-maps `(',slot-name ,(serialize-object slot-value))))
     `(instancify ',(class-name (class-of instance)) ,@value-maps)))
 
+(defun set-raw-slot-value (class instance slotd value)
+  "Write VALUE directly into SLOTD's backing storage without invoking
+\(SETF SLOT-VALUE-USING-CLASS), allowing temporary THUNK placeholders in typed
+slots during .world loading prior to FORCE-ALL-THUNKS."
+  (declare (ignorable class))
+  (ecase (c2mop:slot-definition-allocation slotd)
+    (:instance
+     (setf (c2mop:standard-instance-access
+            instance
+            (c2mop:slot-definition-location slotd))
+           value))
+    (:class
+     #+sbcl
+     (setf (cdr (c2mop:slot-definition-location slotd)) value)
+     #-sbcl
+     (setf (c2mop:slot-value-using-class class instance slotd) value))))
+
 (defun instancify (class-name &rest pairs)
   (assert (evenp (length pairs)))
   (let ((class (find-class class-name)))
@@ -110,7 +130,11 @@
     (let ((instance (allocate-instance class)))
       (with-ignored-prevalence
         (loop for (slot-name value) on pairs by #'cddr
-              do (setf (slot-value instance slot-name) value)))
+              for slotd = (slot-by-name class slot-name)
+              do (if *loading-world-p*
+                     (set-raw-slot-value class instance slotd value)
+                     (setf (c2mop:slot-value-using-class class instance slotd)
+                           value))))
       (register-persistent-instance instance))))
 
 (defun hashify (hash-args &rest pairs)

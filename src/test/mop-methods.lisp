@@ -479,10 +479,10 @@
 (deftype test-nullable (tp)
   `(or null ,tp))
 
-(5am:test :typed-slot-effective-type-tolerates-thunks-and-preserves-checks
+(5am:test :typed-slot-effective-type-stays-clean-and-enforces-checks
   (let ((*prevalence-system* (test-prevalence-system))
         (*initial-class-definitions* (make-hash-table)))
-    (dolist (cls '(typed-child typed-parent typed-holder typed-forward typed-std-mixin))
+    (dolist (cls '(typed-sub-holder typed-child typed-parent typed-holder typed-forward typed-std-mixin))
       (remove-class-from-image cls))
     (unwind-protect
          (progn
@@ -527,66 +527,46 @@
                   (deftype-eslot (slot-by-name holder-cls 'deftype-ref))
                   (non-null-eslot (slot-by-name holder-cls 'non-null-sym))
                   (narrowed-eslot (slot-by-name sub-cls 'direct-ref)))
-             ;; Untyped slots stay T; direct slot definitions & stored class defs stay unpolluted
+             ;; Direct, stored, AND effective slot types remain completely unpolluted by THUNK
              (5am:is (eq t (c2mop:slot-definition-type untyped-eslot)))
              (5am:is (eq 'typed-parent (c2mop:slot-definition-type direct-dslot)))
+             (5am:is (eq 'typed-parent (c2mop:slot-definition-type direct-eslot)))
+             (5am:is (equal '(or null typed-parent) (c2mop:slot-definition-type nullable-eslot)))
+             (5am:is (equal '(or null typed-forward) (c2mop:slot-definition-type mixin-eslot)))
+             (5am:is (equal '(test-nullable typed-forward) (c2mop:slot-definition-type deftype-eslot)))
+             (5am:is (equal '(and symbol (not null)) (c2mop:slot-definition-type non-null-eslot)))
+             (5am:is-true (and (subtypep (c2mop:slot-definition-type narrowed-eslot) 'typed-child)
+                               (subtypep 'typed-child (c2mop:slot-definition-type narrowed-eslot))))
+             (5am:is-false (find-symbol "STRIP-THUNK-TYPE" :spiclum))
              (destructuring-bind (_ &key direct-slots &allow-other-keys)
                  (gethash 'typed-holder (class-definition-store *prevalence-system*))
                (declare (ignore _))
                (let ((stored-spec (find 'nullable-ref direct-slots :key (rfix #'getf :name))))
                  (5am:is (equal '(or null typed-parent) (getf stored-spec :type)))))
-             ;; Effective slot types wrap uniformly as (OR <type> THUNK) and unwrap via STRIP-THUNK-TYPE
-             (5am:is (equal '(or typed-parent thunk) (c2mop:slot-definition-type direct-eslot)))
-             (5am:is (equal '(or (or null typed-parent) thunk)
-                            (c2mop:slot-definition-type nullable-eslot)))
-             (5am:is (equal '(or (or null typed-forward) thunk)
-                            (c2mop:slot-definition-type mixin-eslot)))
-             (5am:is (equal '(or (test-nullable typed-forward) thunk)
-                            (c2mop:slot-definition-type deftype-eslot)))
-             (5am:is (eq t (strip-thunk-type (c2mop:slot-definition-type untyped-eslot))))
-             (5am:is (eq 'typed-parent (strip-thunk-type (c2mop:slot-definition-type direct-eslot))))
-             (5am:is (equal '(or null typed-parent)
-                            (strip-thunk-type (c2mop:slot-definition-type nullable-eslot))))
-             (5am:is (equal '(test-nullable typed-forward)
-                            (strip-thunk-type (c2mop:slot-definition-type deftype-eslot))))
-             (let ((stripped-narrowed (strip-thunk-type (c2mop:slot-definition-type narrowed-eslot))))
-               (5am:is-false (typep (make-instance 'thunk :value (constantly nil))
-                                    stripped-narrowed))
-               (5am:is-true (and (subtypep stripped-narrowed 'typed-child)
-                                 (subtypep 'typed-child stripped-narrowed))))
-             (5am:is (eq 'string (strip-thunk-type 'string)))
-             (5am:is (equal '(or string integer) (strip-thunk-type '(or string integer))))
-             (5am:is (eq 'strip-thunk-type
-                         (nth-value 0 (find-symbol "STRIP-THUNK-TYPE" :spiclum))))
-             (5am:is (eq :external
-                         (nth-value 1 (find-symbol "STRIP-THUNK-TYPE" :spiclum))))
              (let* ((p (make-instance (find-class 'typed-parent) :label "p"))
                     (c (make-instance (find-class 'typed-child) :label "c"))
                     (f (make-instance (find-class 'typed-forward)))
                     (th (make-instance 'thunk :value (constantly c)))
                     (h (make-instance (find-class 'typed-holder) :direct-ref p))
                     (sh (make-instance (find-class 'typed-sub-holder) :direct-ref c)))
-               ;; Portable typep checks on effective slot types
-               (5am:is-true (typep th (c2mop:slot-definition-type direct-eslot)))
-               (5am:is-true (typep th (c2mop:slot-definition-type narrowed-eslot)))
+               (declare (ignore f))
+               ;; THUNKs are rejected by effective slot types and outside .world loading
+               (5am:is-false (typep th (c2mop:slot-definition-type direct-eslot)))
+               (5am:is-false (typep th (c2mop:slot-definition-type narrowed-eslot)))
+               (5am:is-false (typep th (c2mop:slot-definition-type non-null-eslot)))
+               (5am:is-false (acceptable-persistent-slot-value-type-p th))
                (5am:is-false (typep p (c2mop:slot-definition-type narrowed-eslot)))
                (5am:is-true (typep c (c2mop:slot-definition-type narrowed-eslot)))
-               (5am:is-true (typep th (c2mop:slot-definition-type non-null-eslot)))
                (5am:is-false (typep nil (c2mop:slot-definition-type non-null-eslot)))
-               ;; Runtime SBCL slot writes accept THUNKs during deserialization and reject bad values
-               (with-ignored-prevalence
-                 (setf (slot-value h 'direct-ref) th
-                       (slot-value h 'nullable-ref) th
-                       (slot-value h 'mixin-ref) th
-                       (slot-value h 'deftype-ref) th
-                       (slot-value h 'non-null-sym) th
-                       (slot-value sh 'direct-ref) th)
-                 (setf (slot-value h 'direct-ref) p
-                       (slot-value h 'nullable-ref) nil
-                       (slot-value h 'mixin-ref) f
-                       (slot-value h 'deftype-ref) f
-                       (slot-value h 'non-null-sym) :restored
-                       (slot-value sh 'direct-ref) c))
+               ;; Runtime writes reject THUNKs (even on untyped slots) and bad values
+               (5am:signals error
+                 (setf (slot-value h 'untyped) th))
+               (let ((*loading-world-p* t))
+                 (with-ignored-prevalence
+                   (5am:signals type-error
+                     (setf (slot-value h 'direct-ref) th))
+                   (5am:signals type-error
+                     (setf (slot-value sh 'direct-ref) th))))
                (5am:signals type-error
                  (make-instance (find-class 'typed-parent) :label 123))
                (5am:signals type-error
