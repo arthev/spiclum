@@ -35,14 +35,10 @@ Further, it defines some slots used by the object-store."))
               (with-recursive-locks locks
                 (prevalence-remove-class-slot class slotd slot-value instance))
               (let ((forced-value (force slot-value)))
-                (with-ignored-prevalence
-                  (setf (c2mop:slot-value-using-class class instance slotd)
-                        forced-value))
+                (set-raw-slot-value instance slotd forced-value)
                 (with-recursive-locks locks
                   (prevalence-insert-class-slot class slotd forced-value instance))))
-            (with-ignored-prevalence
-              (setf (c2mop:slot-value-using-class class instance slotd)
-                    (force slot-value)))))))
+            (set-raw-slot-value instance slotd (force slot-value))))))
   instance)
 
 ;;;; 0. Prevalencing actions specializing on prevalence-object

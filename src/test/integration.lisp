@@ -374,112 +374,134 @@ bindings, create a unique temporary world directory and name, provide
           (5am:is (equal (list by-name)
                          (query :class migrated-node :where (score expected-score)))))))))
 
+(defun valid-typed-node-a-peer-p (obj)
+  "Predicate used to test cyclic (SATISFIES ...) slot types across A <-> B."
+  (and (typep obj 'typed-node-a)
+       (or (null (slot-value obj 'partner))
+           (typep (slot-value obj 'partner) 'typed-node-b))))
+
+(defvar *test-svuc-after-calls* 0)
+
 (5am:test :typed-slots-survive-world-thunk-deserialization
   (with-temp-world (directory name)
-    (remove-class-from-image 'typed-owner-mixin)
-    (flet ((define-typed-schema ()
-             (funcall
-              (compile nil
-                       '(lambda ()
-                          (locally (declare (optimize (safety 3)))
-                            (defclass typed-owner-mixin ()
-                              ((owner :initarg :owner :initform nil :accessor node-owner
-                                      :type (or null typed-node-b))))
-                            (defpclass typed-node-a (typed-owner-mixin)
-                              ((id :initarg :id :accessor node-a-id
-                                   :key :unique :equality #'equal :type string)
-                               (count :initarg :count :initform 0 :accessor node-a-count
-                                      :type (integer 0 *))
-                               (partner :initarg :partner :initform nil :accessor node-a-partner
-                                        :key :index :equality #'eq
-                                        :type (or null typed-node-b))
-                               (peers :initarg :peers :initform nil :accessor node-a-peers
-                                      :type (or null (cons typed-node-b list)))
-                               (shared-featured :initarg :shared-featured :initform nil
-                                                :allocation :class
-                                                :accessor node-a-shared-featured
-                                                :type (or null typed-node-b))))
-                            (defpclass typed-node-b ()
-                              ((id :initarg :id :accessor node-b-id
-                                   :key :unique :equality #'equal :type string)
-                               (primary-a :initarg :primary-a :accessor node-b-primary-a
+    (let ((*test-svuc-after-calls* 0))
+      (remove-class-from-image 'typed-owner-mixin)
+      (flet ((define-typed-schema ()
+               (funcall
+                (compile nil
+                         '(lambda ()
+                            (locally (declare (optimize (safety 3)))
+                              (defclass typed-owner-mixin ()
+                                ((owner :initarg :owner :initform nil :accessor node-owner
+                                        :type (or null typed-node-b))))
+                              (defpclass typed-node-a (typed-owner-mixin)
+                                ((id :initarg :id :accessor node-a-id
+                                     :key :unique :equality #'equal :type string)
+                                 (count :initarg :count :initform 0 :accessor node-a-count
+                                        :type (integer 0 *))
+                                 (partner :initarg :partner :initform nil :accessor node-a-partner
                                           :key :index :equality #'eq
-                                          :type typed-node-a)))))))))
-      (unwind-protect
-           (progn
-             (define-typed-schema)
-             (let* ((a1 (make-instance (find-class 'typed-node-a) :id "a1" :count 3))
-                    (b1 (make-instance (find-class 'typed-node-b) :id "b1" :primary-a a1)))
-               (setf (slot-value a1 'partner) b1
-                     (slot-value a1 'owner) b1
-                     (slot-value a1 'peers) (list b1)
-                     (slot-value a1 'shared-featured) b1)
-               (5am:signals type-error
-                 (make-instance (find-class 'typed-node-a) :id "bad" :count -1))
-               (5am:signals type-error
-                 (make-instance (find-class 'typed-node-b) :id "bad-b" :primary-a "not-node-a"))
-               (5am:signals type-error
-                 (setf (slot-value a1 'partner) a1))
-               (5am:signals type-error
-                 (setf (slot-value a1 'peers) (list "not-node-b")))
-               (5am:signals type-error
-                 (setf (slot-value a1 'shared-featured) a1))
-               ;; Failed typed SETF leaves existing indexed value intact
-               (5am:is (eq b1 (slot-value a1 'partner)))
-               (5am:is (equal (list a1)
-                              (query :class typed-node-a :where (partner b1))))
-               ;; 1. Snapshot circular typed references (including container & :class slots) to .world + .log
-               (sleep 1)
-               (save-world)
-               (setf (slot-value a1 'count) 7)
-               (make-instance (find-class 'typed-node-a) :id "a2" :count 9 :partner b1 :peers (list b1))
-               ;; Reload while safety-3 classes are live in the image
-               (load-world :directory directory :name name)
-               (let ((ra1 (query :select :the :class typed-node-a :where (id "a1")))
-                     (ra2 (query :select :the :class typed-node-a :where (id "a2")))
-                     (rb1 (query :select :the :class typed-node-b :where (id "b1"))))
-                 (5am:is (not (eq a1 ra1)))
-                 (5am:is (= 7 (funcall 'node-a-count ra1)))
-                 (5am:is (= 9 (funcall 'node-a-count ra2)))
-                 (5am:is (eq rb1 (funcall 'node-a-partner ra1)))
-                 (5am:is (eq rb1 (funcall 'node-a-partner ra2)))
-                 (5am:is (eq rb1 (funcall 'node-owner ra1)))
-                 (5am:is (equal (list rb1) (funcall 'node-a-peers ra1)))
-                 (5am:is (equal (list rb1) (funcall 'node-a-peers ra2)))
-                 (5am:is (eq rb1 (funcall 'node-a-shared-featured ra1)))
-                 (5am:is (eq ra1 (funcall 'node-b-primary-a rb1)))
-                 (5am:is (= 2 (length (query :class typed-node-a :where (partner rb1)))))
-                 (5am:is (equal (list rb1)
-                                (query :class typed-node-b :where (primary-a ra1))))
+                                          :type (or null typed-node-b))
+                                 (peers :initarg :peers :initform nil :accessor node-a-peers
+                                        :type (or null (cons typed-node-b list)))
+                                 (shared-featured :initarg :shared-featured :initform nil
+                                                  :allocation :class
+                                                  :accessor node-a-shared-featured
+                                                  :type (or null typed-node-b))))
+                              (defpclass typed-node-b ()
+                                ((id :initarg :id :accessor node-b-id
+                                     :key :unique :equality #'equal :type string)
+                                 (primary-a :initarg :primary-a :accessor node-b-primary-a
+                                            :key :index :equality #'eq
+                                            :type (and typed-node-a
+                                                       (satisfies valid-typed-node-a-peer-p)))))))))))
+        (unwind-protect
+             (progn
+               (define-typed-schema)
+               (let* ((a1 (make-instance (find-class 'typed-node-a) :id "a1" :count 3))
+                      (b1 (make-instance (find-class 'typed-node-b) :id "b1" :primary-a a1)))
+                 (setf (slot-value a1 'partner) b1
+                       (slot-value a1 'owner) b1
+                       (slot-value a1 'peers) (list b1)
+                       (slot-value a1 'shared-featured) b1)
                  (5am:signals type-error
-                   (setf (slot-value ra1 'owner) ra1))
+                   (make-instance (find-class 'typed-node-a) :id "bad" :count -1))
                  (5am:signals type-error
-                   (setf (slot-value ra1 'peers) (list "bad-peer")))
+                   (make-instance (find-class 'typed-node-b) :id "bad-b" :primary-a "not-node-a"))
                  (5am:signals type-error
-                   (setf (slot-value ra1 'shared-featured) ra1)))
-               ;; 2. Simulate cold ASDF boot: remove classes, re-compile at safety 3 pre-boot, then load-world
-               (remove-class-from-image 'typed-node-b)
-               (remove-class-from-image 'typed-node-a)
-               (remove-class-from-image 'typed-owner-mixin)
-               (setf *prevalence-system* nil)
-               (let ((*initial-class-definitions* (make-hash-table)))
-                 (define-typed-schema)
-                 (load-world :directory directory :name name)
-                 (let ((ca1 (query :select :the :class typed-node-a :where (id "a1")))
-                       (ca2 (query :select :the :class typed-node-a :where (id "a2")))
-                       (cb1 (query :select :the :class typed-node-b :where (id "b1"))))
-                   (5am:is (= 7 (funcall 'node-a-count ca1)))
-                   (5am:is (= 9 (funcall 'node-a-count ca2)))
-                   (5am:is (eq cb1 (funcall 'node-a-partner ca1)))
-                   (5am:is (eq cb1 (funcall 'node-owner ca1)))
-                   (5am:is (equal (list cb1) (funcall 'node-a-peers ca1)))
-                   (5am:is (equal (list cb1) (funcall 'node-a-peers ca2)))
-                   (5am:is (eq cb1 (funcall 'node-a-shared-featured ca1)))
-                   (5am:is (eq ca1 (funcall 'node-b-primary-a cb1)))
+                   (setf (slot-value a1 'partner) a1))
+                 (5am:signals type-error
+                   (setf (slot-value a1 'peers) (list "not-node-b")))
+                 (5am:signals type-error
+                   (setf (slot-value a1 'shared-featured) a1))
+                 ;; Failed typed SETF leaves existing indexed value intact
+                 (5am:is (eq b1 (slot-value a1 'partner)))
+                 (5am:is (equal (list a1)
+                                (query :class typed-node-a :where (partner b1))))
+                 ;; 1. Snapshot circular typed references (including cyclic SATISFIES, container & :class slots)
+                 (sleep 1)
+                 (save-world)
+                 (setf (slot-value a1 'count) 7)
+                 (make-instance (find-class 'typed-node-a) :id "a2" :count 9 :partner b1 :peers (list b1))
+                 ;; Install a user (SETF SLOT-VALUE-USING-CLASS) :AFTER hook and verify
+                 ;; INSTANCIFY + FORCE-ALL-THUNKS do not fire it on .world / .log INSTANCIFY slots,
+                 ;; while the explicit .log SETF on A1's COUNT fires it exactly once.
+                 (let ((svuc-hook
+                         (eval '(defmethod (setf c2mop:slot-value-using-class) :after
+                                    (new-value (class prevalence-class) (inst typed-node-a) slotd)
+                                  (declare (ignore new-value slotd))
+                                  (incf *test-svuc-after-calls*)))))
+                   (unwind-protect
+                        (progn
+                          (setf *test-svuc-after-calls* 0)
+                          (load-world :directory directory :name name)
+                          (5am:is (= 1 *test-svuc-after-calls*)))
+                     (remove-method #'(setf c2mop:slot-value-using-class) svuc-hook)))
+                 (let ((ra1 (query :select :the :class typed-node-a :where (id "a1")))
+                       (ra2 (query :select :the :class typed-node-a :where (id "a2")))
+                       (rb1 (query :select :the :class typed-node-b :where (id "b1"))))
+                   (5am:is (not (eq a1 ra1)))
+                   (5am:is (= 7 (funcall 'node-a-count ra1)))
+                   (5am:is (= 9 (funcall 'node-a-count ra2)))
+                   (5am:is (eq rb1 (funcall 'node-a-partner ra1)))
+                   (5am:is (eq rb1 (funcall 'node-a-partner ra2)))
+                   (5am:is (eq rb1 (funcall 'node-owner ra1)))
+                   (5am:is (equal (list rb1) (funcall 'node-a-peers ra1)))
+                   (5am:is (equal (list rb1) (funcall 'node-a-peers ra2)))
+                   (5am:is (eq rb1 (funcall 'node-a-shared-featured ra1)))
+                   (5am:is (eq ra1 (funcall 'node-b-primary-a rb1)))
+                   (5am:is (= 2 (length (query :class typed-node-a :where (partner rb1)))))
+                   (5am:is (equal (list rb1)
+                                  (query :class typed-node-b :where (primary-a ra1))))
                    (5am:signals type-error
-                     (setf (slot-value cb1 'primary-a) cb1))
+                     (setf (slot-value ra1 'owner) ra1))
                    (5am:signals type-error
-                     (setf (slot-value ca1 'shared-featured) ca1))))))
-        (remove-class-from-image 'typed-node-b)
-        (remove-class-from-image 'typed-node-a)
-        (remove-class-from-image 'typed-owner-mixin)))))
+                     (setf (slot-value ra1 'peers) (list "bad-peer")))
+                   (5am:signals type-error
+                     (setf (slot-value ra1 'shared-featured) ra1)))
+                 ;; 2. Simulate cold ASDF boot: remove classes, re-compile at safety 3 pre-boot, then load-world
+                 (remove-class-from-image 'typed-node-b)
+                 (remove-class-from-image 'typed-node-a)
+                 (remove-class-from-image 'typed-owner-mixin)
+                 (setf *prevalence-system* nil)
+                 (let ((*initial-class-definitions* (make-hash-table)))
+                   (define-typed-schema)
+                   (load-world :directory directory :name name)
+                   (let ((ca1 (query :select :the :class typed-node-a :where (id "a1")))
+                         (ca2 (query :select :the :class typed-node-a :where (id "a2")))
+                         (cb1 (query :select :the :class typed-node-b :where (id "b1"))))
+                     (5am:is (= 7 (funcall 'node-a-count ca1)))
+                     (5am:is (= 9 (funcall 'node-a-count ca2)))
+                     (5am:is (eq cb1 (funcall 'node-a-partner ca1)))
+                     (5am:is (eq cb1 (funcall 'node-owner ca1)))
+                     (5am:is (equal (list cb1) (funcall 'node-a-peers ca1)))
+                     (5am:is (equal (list cb1) (funcall 'node-a-peers ca2)))
+                     (5am:is (eq cb1 (funcall 'node-a-shared-featured ca1)))
+                     (5am:is (eq ca1 (funcall 'node-b-primary-a cb1)))
+                     (5am:signals type-error
+                       (setf (slot-value cb1 'primary-a) cb1))
+                     (5am:signals type-error
+                       (setf (slot-value ca1 'shared-featured) ca1))))))
+          (remove-class-from-image 'typed-node-b)
+          (remove-class-from-image 'typed-node-a)
+          (remove-class-from-image 'typed-owner-mixin))))))

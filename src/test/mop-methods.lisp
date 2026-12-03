@@ -558,15 +558,12 @@
                (5am:is-false (typep p (c2mop:slot-definition-type narrowed-eslot)))
                (5am:is-true (typep c (c2mop:slot-definition-type narrowed-eslot)))
                (5am:is-false (typep nil (c2mop:slot-definition-type non-null-eslot)))
-               ;; Runtime writes reject THUNKs (even on untyped slots) and bad values
+               ;; Runtime writes reject THUNKs on every slot (via ACCEPTABLE-PERSISTENT-SLOT-VALUE-TYPE-P)
+               ;; and reject wrong types via SBCL's unmodified effective slot :TYPE
                (5am:signals error
                  (setf (slot-value h 'untyped) th))
-               (let ((*loading-world-p* t))
-                 (with-ignored-prevalence
-                   (5am:signals type-error
-                     (setf (slot-value h 'direct-ref) th))
-                   (5am:signals type-error
-                     (setf (slot-value sh 'direct-ref) th))))
+               (5am:signals error
+                 (setf (slot-value h 'direct-ref) th))
                (5am:signals type-error
                  (make-instance (find-class 'typed-parent) :label 123))
                (5am:signals type-error

@@ -64,9 +64,6 @@ The default method checks for an applicable SERIALIZE-OBJECT method."))
    #'serialize-object
    (list (class-of value))))
 
-(defmethod acceptable-persistent-slot-value-type-p ((thunk thunk))
-  *loading-world-p*)
-
 (defmethod c2mop:slot-makunbound-using-class ((class prevalence-class)
                                               object
                                               slotd)
