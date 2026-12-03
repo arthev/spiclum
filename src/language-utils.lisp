@@ -181,11 +181,15 @@ don't support that for SBCL."
       (values nil nil)))
 
 (defun all-subclasses (class)
-  (labels ((internal (class)
-             (append (mklist class)
-                     (lwhen (subclasses (c2mop:class-direct-subclasses class))
-                       (mapappend #'all-subclasses subclasses)))))
-    (remove-duplicates (internal class) :test #'eq)))
+  (let ((visited (make-hash-table :test #'eq))
+        (result nil))
+    (labels ((visit (c)
+               (unless (gethash c visited)
+                 (setf (gethash c visited) t)
+                 (push c result)
+                 (mapc #'visit (c2mop:class-direct-subclasses c)))))
+      (visit class))
+    (nreverse result)))
 
 
 (defun find-slot-defining-class (class slotd)

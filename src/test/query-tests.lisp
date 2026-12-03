@@ -266,6 +266,17 @@
       (5am:is-false (well-formed-query-where-p '(:and)))
       (5am:is-false (well-formed-query-where-p '(:or)))
       (5am:is-false (well-formed-query-where-p '(:not (a 1) (b 2))))
+      (5am:is-false (well-formed-query-where-p '(:atom)))
       (5am:is-false (well-formed-query-where-p :atom))
       (5am:is-false (well-formed-query-where-p '(a . b)))
       (5am:is-false (well-formed-query-where-p '(nil 1))))))
+
+(5am:test :all-subclasses-deduplicates-diamond-hierarchy
+  (destructuring-bind (top left right bottom) (hierarchy)
+    (let ((from-top (all-subclasses top))
+          (from-left (all-subclasses left))
+          (from-bottom (all-subclasses bottom)))
+      (5am:is (= 4 (length from-top)))
+      (5am:is (null (set-exclusive-or (list top left right bottom) from-top :test #'eq)))
+      (5am:is (equal (list left bottom) from-left))
+      (5am:is (equal (list bottom) from-bottom)))))
