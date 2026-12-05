@@ -253,11 +253,22 @@ acceptable-persistent-slot-value-type-p."))
   (assert (class-name class))
   `(find-class ',(class-name class)))
 
+(defparameter +serialized-timestamp-format+
+  '((:year 4) #\- (:month 2) #\- (:day 2) #\T
+    (:hour 2) #\: (:min 2) #\: (:sec 2) #\. (:nsec 9) #\Z)
+  "Lossless 9-digit nanosecond UTC RFC-3339 / ISO-8601 format for LOCAL-TIME:TIMESTAMP.")
+
 (defmethod serialize-object ((ts local-time:timestamp))
-  `(make-instance 'local-time:timestamp
-                  :day ,(local-time:day-of ts)
-                  :sec ,(local-time:sec-of ts)
-                  :nsec ,(local-time:nsec-of ts)))
+  (if (plusp (local-time:timestamp-year ts :timezone local-time:+utc-zone+))
+      `(local-time:parse-timestring
+        ,(local-time:format-timestring nil ts
+                                       :format +serialized-timestamp-format+
+                                       :timezone local-time:+utc-zone+))
+      ;; local-time:parse-timestring splits dates on #\- and rejects <= 0 / BC years
+      `(make-instance 'local-time:timestamp
+                      :day ,(local-time:day-of ts)
+                      :sec ,(local-time:sec-of ts)
+                      :nsec ,(local-time:nsec-of ts))))
 
 ;;;; 2. MOPy Action Serialization
 

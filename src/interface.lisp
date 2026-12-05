@@ -58,17 +58,22 @@ PREVALENCE-OBJECT."
                store))
     (nreverse ordered)))
 
-(defun resolve-storage-path (storage-path directory name)
-  "Build updated STORAGE-PATH from optional DIRECTORY (pathname, namestring, or pathname-directory list) and NAME."
-  (let ((target-name (or name (pathname-name storage-path))))
+(defun resolve-storage-path (directory name &optional (defaults *default-pathname-defaults*))
+  "Build STORAGE-PATH from optional DIRECTORY (pathname, namestring, or pathname-directory list)
+and NAME, inheriting missing host/device/directory components from DEFAULTS."
+  (let ((target-name (or name (pathname-name defaults))))
     (etypecase directory
       (null
-       (make-pathname :name target-name :defaults storage-path))
+       (make-pathname :name target-name :type nil :version nil :defaults defaults))
       (cons
-       (make-pathname :directory directory :name target-name :defaults storage-path))
+       (make-pathname :directory directory :name target-name :type nil :version nil :defaults defaults))
       ((or pathname string)
-       (merge-pathnames (make-pathname :name target-name)
-                        (uiop/pathname:ensure-directory-pathname directory))))))
+       (make-pathname :name target-name
+                      :type nil
+                      :version nil
+                      :defaults (merge-pathnames
+                                 (uiop/pathname:ensure-directory-pathname directory)
+                                 defaults))))))
 
 (defun save-world (&key directory name)
   "Save a new world as per DIRECTORY and NAME.
@@ -81,7 +86,7 @@ Writes the set of class definitions for prevalence-classes,
 and the set of instances of prevalence-object."
   (when (or directory name)
     (with-accessors ((storage-path storage-path)) *prevalence-system*
-      (setf storage-path (resolve-storage-path storage-path directory name))
+      (setf storage-path (resolve-storage-path directory name storage-path))
       (ensure-directories-exist storage-path)))
   (update-prevalence-system-for-timestamp *prevalence-system*
                                           (next-world-timestamp (storage-path *prevalence-system*)))
@@ -104,14 +109,12 @@ NAME is the name for the prevalence-system, a string.
 DIRECTORY is a pathname, namestring, or pathname-directory list for where to store the prevalence-system."
   ;; e.g. :directory (user-homedir-pathname) :name "spiclum-test"
   (assert (and directory name))
-  (setf *prevalence-system*
-        (make-instance 'prevalence-system
-                       :storage-path (merge-pathnames
-                                      (make-pathname :name name)
-                                      (etypecase directory
-                                        (cons (make-pathname :directory directory))
-                                        ((or pathname string)
-                                         (uiop/pathname:ensure-directory-pathname directory))))))
+  (let ((defaults (if *prevalence-system*
+                      (storage-path *prevalence-system*)
+                      *default-pathname-defaults*)))
+    (setf *prevalence-system*
+          (make-instance 'prevalence-system
+                         :storage-path (resolve-storage-path directory name defaults))))
   (let ((*package* (find-package :spiclum))
         (*persisting-p* nil))
     (load (world-file *prevalence-system*))

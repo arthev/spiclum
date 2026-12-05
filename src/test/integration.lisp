@@ -535,8 +535,13 @@ bindings, create a unique temporary world directory and name, provide
                (let ((reloaded (query :select :the :class rapid-node :where (id "r1"))))
                  (5am:is (= 5 (funcall 'rapid-rev reloaded)))
                  (5am:is (local-time:timestamp= ts0 (funcall 'rapid-stamp reloaded))))
-               ;; Reloading relocated directory finds the 99 snapshot
-               (load-world :directory alt-dir :name name)
+               ;; Reloading relocated directory (via pathname or cons list) finds the 99 snapshot and preserves :device
+               (5am:is (equal (pathname-device alt-dir)
+                              (pathname-device (resolve-storage-path (pathname-directory alt-dir)
+                                                                     name
+                                                                     alt-dir))))
+               (let ((*default-pathname-defaults* #P""))
+                 (load-world :directory (pathname-directory alt-dir) :name name))
                (let ((relocated (query :select :the :class rapid-node :where (id "r1"))))
                  (5am:is (= 99 (funcall 'rapid-rev relocated)))))
           (ignore-errors (uiop:delete-directory-tree alt-dir :validate t)))))))
