@@ -253,6 +253,12 @@ acceptable-persistent-slot-value-type-p."))
   (assert (class-name class))
   `(find-class ',(class-name class)))
 
+(defmethod serialize-object ((ts local-time:timestamp))
+  `(make-instance 'local-time:timestamp
+                  :day ,(local-time:day-of ts)
+                  :sec ,(local-time:sec-of ts)
+                  :nsec ,(local-time:nsec-of ts)))
+
 ;;;; 2. MOPy Action Serialization
 
 (defgeneric serialize (generic &key &allow-other-keys)

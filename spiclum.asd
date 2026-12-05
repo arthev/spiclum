@@ -5,7 +5,8 @@
   :version "0.0"
   :author "arthev"
   :depends-on (:bordeaux-threads
-               :closer-mop)
+               :closer-mop
+               :local-time)
   :serial t
   :components ((:file "src/packages")
                (:file "src/language-utils")

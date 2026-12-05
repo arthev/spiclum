@@ -285,14 +285,20 @@ Non-local exits from BODY do not trigger rollback as above."
          (unless ,success-sym
            ,@undos-in-whens)))))
 
-(defun ANSI-time (&optional (time (get-universal-time)) (tz 0))
-  "ANSI format for date/time without fractional second part.
+(defparameter +ansi-timestamp-format+
+  '((:year 4) #\- (:month 2) #\- (:day 2) #\Space
+    (:hour 2) #\: (:min 2) #\: (:sec 2) #\- (:nsec 9))
+  "UTC timestamp format with 9-digit nanosecond suffix (safe across pathname-name/pathname-type).")
 
-Accepts a timezone, but doesn't (yet?) reflect the timezone in the output."
-  (multiple-value-bind (second minute hour date month year)
-      (decode-universal-time time tz)
-    (format nil "~4,'0D-~2,'0D-~2,'0D ~2,'0D:~2,'0D:~2,'0D"
-            year month date hour minute second)))
+(defun ANSI-time (&optional (timestamp (local-time:now)))
+  "Format TIMESTAMP (a LOCAL-TIME:TIMESTAMP, or universal-time integer)
+in UTC as \"YYYY-MM-DD HH:MM:SS-NNNNNNNNN\"."
+  (let ((ts (etypecase timestamp
+              (local-time:timestamp timestamp)
+              (integer (local-time:universal-to-timestamp timestamp)))))
+    (local-time:format-timestring nil ts
+                                  :format +ansi-timestamp-format+
+                                  :timezone local-time:+utc-zone+)))
 
 (defun list-directory-for-type (directory-pathname type)
   (remove-if (complement (lfix #'string= type))

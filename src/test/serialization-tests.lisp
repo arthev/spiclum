@@ -43,6 +43,7 @@
                    (number #'eql)
                    (character #'eql)
                    (random-state #'equalp)
+                   (local-time:timestamp #'local-time:timestamp=)
                    (c2mop:standard-slot-definition #'slot-name-equivalence)
                    (t (ignore-args (constantly nil))))
                  original serialized))))
@@ -133,6 +134,17 @@
                       (logical-pathname "SYS:SRC;CODE;FOO.LISP")))
     (data-tests path #'equal)
     (5am:is-true (acceptable-persistent-slot-value-type-p path))))
+
+(5am:test :timestamp-serialization
+  (dolist (ts (list (local-time:now)
+                    (local-time:encode-timestamp 123456789 42 15 10 5 12 2026
+                                                 :timezone local-time:+utc-zone+)
+                    (local-time:encode-timestamp 999999999 59 59 23 31 12 1999
+                                                 :timezone local-time:+utc-zone+)))
+    (data-tests ts #'local-time:timestamp=)
+    (5am:is (= (local-time:nsec-of ts)
+               (local-time:nsec-of (eval (serialize-object ts)))))
+    (5am:is-true (acceptable-persistent-slot-value-type-p ts))))
 
 (5am:test :make-instance-serialization
   (let* ((*prevalence-system* (test-prevalence-system))

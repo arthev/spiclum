@@ -10,13 +10,55 @@
                   :type type)
    storage-path))
 
+(defun file-safe-timestamp (timestamp)
+  (if (windows-p)
+      (remove #\: timestamp)
+      timestamp))
+
+(defun ansi-timestamp-suffix-p (suffix)
+  "Return T when SUFFIX begins with a YYYY-MM-DD HH timestamp header."
+  (and (>= (length suffix) 17)
+       (char= #\- (char suffix 4) (char suffix 7))
+       (char= #\Space (char suffix 10))
+       (every (lambda (idx) (digit-char-p (char suffix idx)))
+              '(0 1 2 3 5 6 8 9 11 12))))
+
+(defun timestamped-file-matches-name-p (pathname-name candidate-name)
+  "Return T when CANDIDATE-NAME is \"<PATHNAME-NAME>-<ANSI-TIMESTAMP>\"."
+  (let ((prefix-len (1+ (length pathname-name))))
+    (and (> (length candidate-name) prefix-len)
+         (string= pathname-name candidate-name :end2 (length pathname-name))
+         (char= #\- (char candidate-name (length pathname-name)))
+         (ansi-timestamp-suffix-p (subseq candidate-name prefix-len)))))
+
 (defun most-recent-timestamped-file (directory-pathname pathname-name type)
   "Returns the most recent file, as per ansi timestamp."
   (car (sort (remove-if-not
-              (lfix #'search pathname-name)
+              (lfix #'timestamped-file-matches-name-p pathname-name)
               (list-directory-for-type directory-pathname type)
               :key #'pathname-name)
              #'string-greaterp :key #'pathname-name)))
+
+(defvar *last-world-timestamp* nil)
+(defvar *world-timestamp-lock* (bt:make-lock "world-timestamp-lock"))
+
+(defun next-world-timestamp (&optional storage-path)
+  "Return a strictly increasing UTC ANSI-TIME string unused at STORAGE-PATH."
+  (bt:with-lock-held (*world-timestamp-lock*)
+    (loop for candidate = (let ((now (local-time:now)))
+                            (if (and *last-world-timestamp*
+                                     (local-time:timestamp<= now *last-world-timestamp*))
+                                (local-time:timestamp+ *last-world-timestamp* 1 :nsec)
+                                now))
+          for formatted = (ANSI-time candidate)
+          do (setf *last-world-timestamp* candidate)
+          until (or (null storage-path)
+                    (not (uiop/filesystem:file-exists-p
+                          (timestamped-storage-pathname
+                           storage-path
+                           (file-safe-timestamp formatted)
+                           *world-filename*))))
+          finally (return formatted))))
 
 (defun compute-timestamp (storage-path storage-timestamp)
   (if storage-timestamp
@@ -31,13 +73,11 @@
              *world-filename*))
            (subseq (pathname-name most-recent-world)
                    (1+ (length (pathname-name storage-path))))
-           (ANSI-time))))
+           (next-world-timestamp storage-path))))
 
 (defun update-prevalence-system-for-timestamp (instance timestamp)
   (with-accessors ((storage-path storage-path)) instance
-    (let ((file-timestamp-string (if (windows-p)
-                                     (remove #\: timestamp)
-                                     timestamp)))
+    (let ((file-timestamp-string (file-safe-timestamp timestamp)))
       (setf (storage-timestamp instance)
             timestamp
             (world-file instance)

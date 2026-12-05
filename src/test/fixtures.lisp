@@ -158,7 +158,9 @@ and fmakunbound any accessor generic functions left with no remaining methods."
         (c2mop:remove-direct-subclass super class))
       (lwhen (name (class-name class))
         (when (eq class (find-class name nil))
-          (setf (find-class name) nil))))))
+          (setf (find-class name) nil)
+          #+sbcl
+          (sb-pcl::update-ctors 'sb-pcl::setf-find-class :class class :name name))))))
 
 (defun test-prevalence-system ()
   (multiple-value-bind (directory name)

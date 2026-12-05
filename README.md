@@ -103,7 +103,7 @@ Not all types of slot-values (or indirect values e.g. elements of hash-tables, l
 * Anonymous classes - can't locate class objects (and internal key use becomes tricky)
 * Displaced arrays - we'd need to analyze the whole world to keep track of them
 * Circular data (although circular relations between prevalence-objects *is* supported)
-* CLOS instances which aren't prevalence-objects - lack of general referentiality
+* CLOS instances which aren't prevalence-objects (other than `local-time:timestamp`, which is supported out of the box) - lack of general referentiality
 * Closures - no portable access to source code or lexical environment
 * Conditions - same problem as structs
 * Functions (named) - no good portable way to access names of functions, AFAIK (compare `function-lambda-expression`)
@@ -199,11 +199,11 @@ See query-tests.lisp for some examples.
 
 ###### function: load-world (&key directory name)
 
-Loads a world and transaction log (or creates empty ones if necessary), and initializes the object-store. `directory` and `name` are required. `name` is a string, `directory` a pathname.
+Loads a world and transaction log (or creates empty ones if necessary), and initializes the object-store. `directory` and `name` are required. `name` is a string, `directory` a directory pathname, namestring, or `pathname-directory` list.
 
 ###### function: save-world (&key directory name)
 
-Saves a new world, so that the world can be loaded directly rather than through re-enacting the transaction log. If `directory` or `name` (or both) are `nil`, SPICLUM saves to appropriate files as per the `directory` and `name` supplied to `load-world` when SPICLUM was initialized. "World" means the state of the object-store, including current class definitions.
+Saves a new world (using monotonic nanosecond-precision UTC filename timestamps), so that the world can be loaded directly rather than through re-enacting the transaction log. If `directory` or `name` (or both) are `nil`, SPICLUM saves to appropriate files as per the `directory` and `name` supplied to `load-world` when SPICLUM was initialized (`directory` accepts a directory pathname, namestring, or `pathname-directory` list). "World" means the state of the object-store, including current class definitions.
 
 ###### condition: non-unique-unique-keys
 

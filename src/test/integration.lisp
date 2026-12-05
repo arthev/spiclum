@@ -68,7 +68,6 @@ bindings, create a unique temporary world directory and name, provide
       (mapc #'check-lookup-finds-object (list instance1 instance2))
       (5am:is-true (singlep (list-world-files *world-filename*)))
       (5am:is-true (singlep (list-world-files *log-filename*)))
-      (sleep 1) ; Since file timestamps are only accurate to the second
       (save-world)
       (5am:is (= 2 (length (list-world-files *world-filename*))))
       (5am:is (= 2 (length (list-world-files *log-filename*))))
@@ -104,11 +103,11 @@ bindings, create a unique temporary world directory and name, provide
                       :key :unique))))
            (5am:is (equal '(some-prevalent-class)
                           (hash-keys (class-definition-store *prevalence-system*))))
-           (let ((obj (make-instance 'some-prevalent-class
+           (let ((obj (make-instance (find-class 'some-prevalent-class)
                                      :a '(1 2 3)
                                      :some-slot 'ok)))
-             (5am:is (typep obj 'some-prevalent-class))
-             (5am:is (typep obj 'some-standard-class))
+             (5am:is (typep obj (find-class 'some-prevalent-class)))
+             (5am:is (typep obj (find-class 'some-standard-class)))
              (5am:is (typep obj 'prevalence-object))
              (5am:is (typep (class-of obj) 'prevalence-class))
              (5am:is (= 1 (length (query :class some-prevalent-class))))
@@ -137,8 +136,8 @@ bindings, create a unique temporary world directory and name, provide
   (with-temp-world (directory name)
     (eval '(defpclass delete-test-class ()
              ((a :initarg :a :accessor a :key :unique :equality #'equal))))
-    (let ((inst1 (make-instance 'delete-test-class :a "drop-me"))
-          (inst2 (make-instance 'delete-test-class :a "keep-me")))
+    (let ((inst1 (make-instance (find-class 'delete-test-class) :a "drop-me"))
+          (inst2 (make-instance (find-class 'delete-test-class) :a "keep-me")))
       (declare (ignore inst2))
       (delete-object inst1)
       (5am:is (null (query :select :the :class delete-test-class :where (a "drop-me")))))
@@ -147,7 +146,7 @@ bindings, create a unique temporary world directory and name, provide
     (5am:is (null (query :select :the :class delete-test-class :where (a "drop-me"))))
     (5am:is (= 1 (length (query :class delete-test-class))))
     ;; Unique key from deleted object must be reusable after reload
-    (let ((inst3 (make-instance 'delete-test-class :a "drop-me")))
+    (let ((inst3 (make-instance (find-class 'delete-test-class) :a "drop-me")))
       (5am:is (eq inst3 (query :select :the :class delete-test-class :where (a "drop-me")))))))
 
 (5am:test :pre-boot-defpclass-rollback-and-save-world
@@ -171,7 +170,6 @@ bindings, create a unique temporary world directory and name, provide
                      :key :unique :equality #'equal)))))
       (5am:is (= 2 (length (query :class preboot-sub)))))
     ;; 3. Save world: pre-boot classes are emitted superclasses-first into .world
-    (sleep 1)
     (save-world)
     (remove-class-from-image 'preboot-sub)
     (remove-class-from-image 'preboot-base)
@@ -212,7 +210,6 @@ bindings, create a unique temporary world directory and name, provide
                    (slot-value b1 'alphas) (list a1 a2)
                    (slot-value b2 'partner) a1
                    (slot-value b2 'alphas) (list a1))
-             (sleep 1)
              (save-world)
              ;; Record a post-snapshot .log transaction that inspects .world-loaded references
              (reinitialize-instance a1 :note :after-snapshot)
@@ -289,7 +286,6 @@ bindings, create a unique temporary world directory and name, provide
                         (5am:is (eq ln2 (funcall 'alloc-peer ln1)))
                         (5am:is (eq ln1 (funcall 'alloc-peer ln2))))
                       ;; 2. Snapshot to .world (introducing THUNKs) and reload
-                      (sleep 1)
                       (save-world)
                       (load-world :directory directory :name name)
                       (let ((wn1 (query :select :the :class alloc-node :where (id "n1")))
@@ -376,9 +372,12 @@ bindings, create a unique temporary world directory and name, provide
 
 (defun valid-typed-node-a-peer-p (obj)
   "Predicate used to test cyclic (SATISFIES ...) slot types across A <-> B."
-  (and (typep obj 'typed-node-a)
-       (or (null (slot-value obj 'partner))
-           (typep (slot-value obj 'partner) 'typed-node-b))))
+  (let ((cls-a (find-class 'typed-node-a nil))
+        (cls-b (find-class 'typed-node-b nil)))
+    (and cls-a
+         (typep obj cls-a)
+         (or (null (slot-value obj 'partner))
+             (and cls-b (typep (slot-value obj 'partner) cls-b))))))
 
 (defvar *test-svuc-after-calls* 0)
 
@@ -439,7 +438,6 @@ bindings, create a unique temporary world directory and name, provide
                  (5am:is (equal (list a1)
                                 (query :class typed-node-a :where (partner b1))))
                  ;; 1. Snapshot circular typed references (including cyclic SATISFIES, container & :class slots)
-                 (sleep 1)
                  (save-world)
                  (setf (slot-value a1 'count) 7)
                  (make-instance (find-class 'typed-node-a) :id "a2" :count 9 :partner b1 :peers (list b1))
@@ -505,3 +503,40 @@ bindings, create a unique temporary world directory and name, provide
           (remove-class-from-image 'typed-node-b)
           (remove-class-from-image 'typed-node-a)
           (remove-class-from-image 'typed-owner-mixin))))))
+
+
+(5am:test :submillisecond-save-world-prefix-and-directory-pathname
+  (with-temp-world (directory name)
+    (eval '(defpclass rapid-node ()
+             ((id :initarg :id :accessor rapid-id :key :unique :equality #'equal)
+              (rev :initarg :rev :initform 0 :accessor rapid-rev)
+              (stamp :initarg :stamp :accessor rapid-stamp :type local-time:timestamp))))
+    (let* ((ts0 (local-time:encode-timestamp 111111111 10 20 3 5 12 2026
+                                             :timezone local-time:+utc-zone+))
+           (n1 (make-instance (find-class 'rapid-node) :id "r1" :rev 1 :stamp ts0)))
+      ;; 1. Back-to-back sub-millisecond save-world calls (no sleep) never collide or replay stale logs
+      (dotimes (step 4)
+        (save-world)
+        (setf (slot-value n1 'rev) (+ 2 step)))
+      (5am:is (= 5 (length (list-world-files *world-filename*))))
+      ;; 2. Sibling worlds whose names share a prefix or superstring in the same directory stay isolated
+      (let ((alt-dir (uiop:subpathname directory "relocated/")))
+        (unwind-protect
+             (progn
+               (save-world :name (format nil "~A-snap" name))
+               (setf (slot-value n1 'rev) 99)
+               (save-world :name (format nil "prefix-~A" name))
+               ;; Also verify save-world :directory accepts a directory pathname, namestring, and list
+               (save-world :directory alt-dir :name name)
+               (save-world :directory (namestring alt-dir) :name name)
+               (save-world :directory (pathname-directory alt-dir) :name name)
+               ;; Reloading original (DIRECTORY, NAME) ignores "<name>-snap" and "prefix-<name>"
+               (load-world :directory directory :name name)
+               (let ((reloaded (query :select :the :class rapid-node :where (id "r1"))))
+                 (5am:is (= 5 (funcall 'rapid-rev reloaded)))
+                 (5am:is (local-time:timestamp= ts0 (funcall 'rapid-stamp reloaded))))
+               ;; Reloading relocated directory finds the 99 snapshot
+               (load-world :directory alt-dir :name name)
+               (let ((relocated (query :select :the :class rapid-node :where (id "r1"))))
+                 (5am:is (= 99 (funcall 'rapid-rev relocated)))))
+          (ignore-errors (uiop:delete-directory-tree alt-dir :validate t)))))))
